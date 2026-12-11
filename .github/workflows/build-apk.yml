@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   build:
@@ -124,3 +125,31 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish signed APK to Telefon Hooshmand update system
+        if: ${{ hashFiles('dist/TelefonHooshmand-v1.1.0.apk') != '' }}
+        env:
+          ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK="dist/TelefonHooshmand-v1.1.0.apk"
+          test -s "$APK"
+
+          OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=telefon-hooshmand-release-upload"
+          OIDC_TOKEN="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$OIDC_URL" | jq -r '.value')"
+          test -n "$OIDC_TOKEN"
+          test "$OIDC_TOKEN" != "null"
+
+          RELEASE_NOTES_B64="$(printf '%s' 'بهبود ظاهر شماره‌گیر و تجربه کاربری، صفحه اطلاعات سازنده، ورود نامحدود شماره و آماده‌سازی بروزرسانی درون‌برنامه‌ای.' | base64 -w 0)"
+
+          curl --fail-with-body --show-error --silent --retry 2 --retry-all-errors --max-time 180 \
+            -X POST "https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-ci-release-upload" \
+            -H "Authorization: Bearer $OIDC_TOKEN" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "x-th-version-name: 1.1.0" \
+            -H "x-th-version-code: 2" \
+            -H "x-th-update-policy: optional" \
+            -H "x-th-min-supported-version-code: 1" \
+            -H "x-th-release-notes-base64: $RELEASE_NOTES_B64" \
+            --data-binary @"$APK"
