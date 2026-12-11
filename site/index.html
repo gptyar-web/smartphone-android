@@ -3,243 +3,929 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090a0e">
-  <title>پنل مدیریت | تلفن هوشمند</title>
+  <meta name="theme-color" content="#090b10">
+  <meta name="description" content="سامانه مدیریت و انتشار نسخه‌های برنامه تلفن هوشمند">
+  <title>تلفن هوشمند | پنل مدیریت</title>
   <style>
-    :root{color-scheme:dark;--bg:#090a0e;--panel:#11131a;--panel2:#171a22;--line:#292d38;--text:#f4f5f7;--muted:#9ba1ad;--red:#ff2635;--red2:#a91423;--ok:#2ecc8a;--warn:#f5b942}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% -15%,#42121b 0,transparent 34%),var(--bg);color:var(--text);font-family:Tahoma,Arial,sans-serif;min-height:100vh}
-    .wrap{width:min(980px,calc(100% - 32px));margin:0 auto;padding:30px 0 64px}
-    header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0 26px;border-bottom:1px solid var(--line);margin-bottom:26px}
-    .brand{display:flex;align-items:center;gap:13px}.mark{width:48px;height:48px;border-radius:15px;background:linear-gradient(145deg,#282b33,#07080b);border:1px solid #6e2730;display:grid;place-items:center;box-shadow:0 8px 30px #0008;color:#ff3a49;font-size:25px}
-    h1{font-size:20px;margin:0 0 5px}header p,.sub{margin:0;color:var(--muted);font-size:12px}
-    .version{color:#d5d7dc;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:8px 12px}
-    .card{background:linear-gradient(160deg,#171a22,#101218);border:1px solid var(--line);border-radius:20px;padding:24px;box-shadow:0 18px 60px #0004;margin-bottom:18px}
-    .narrow{max-width:510px;margin:30px auto}.hidden{display:none!important}
-    h2{font-size:17px;margin:0 0 8px}h3{font-size:14px;margin:0 0 16px}
-    .field{margin:15px 0}.field label{display:block;color:#c6cad2;font-size:12px;margin:0 0 8px}
-    input,textarea,select{width:100%;border:1px solid #343946;background:#0b0d12;color:var(--text);border-radius:12px;padding:13px 14px;font:inherit;font-size:14px;outline:none}
-    input:focus,textarea:focus,select:focus{border-color:var(--red);box-shadow:0 0 0 3px #ff26351a}
-    textarea{min-height:100px;resize:vertical;line-height:1.9}
-    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-    button{border:0;border-radius:12px;padding:13px 18px;background:linear-gradient(120deg,var(--red),#c91b2b);color:white;font:inherit;font-weight:bold;cursor:pointer;transition:.18s}
-    button:hover{filter:brightness(1.1);transform:translateY(-1px)}button:disabled{opacity:.55;cursor:wait;transform:none}
-    button.secondary{background:#242832;border:1px solid #3a3f4b;color:#e8e9ed}button.ghost{background:transparent;border:1px solid var(--line);color:#cfd2d9}
-    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.actions button{flex:1}
-    .hint{color:var(--muted);font-size:12px;line-height:1.9;margin-top:10px}
-    .message{padding:12px 14px;border-radius:12px;margin:14px 0;font-size:13px;line-height:1.8;background:#252a35;color:#e5e7ec;border:1px solid var(--line)}
-    .message.error{background:#39171d;border-color:#7c2632;color:#ffc1c7}.message.success{background:#102c23;border-color:#1d6a4e;color:#b9f4d8}
-    .credential{background:#090b10;border:1px dashed #7e343d;border-radius:14px;padding:16px;margin-top:16px;line-height:2}
-    .credential code{direction:ltr;display:inline-block;color:#fff;font-size:14px;user-select:all}
-    .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
-    .status{font-size:11px;color:var(--ok);border:1px solid #23694f;border-radius:999px;padding:6px 10px}
-    .release{border-top:1px solid var(--line);padding:14px 0;display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
-    .release:first-child{border-top:0}.release strong{display:block;font-size:14px;margin-bottom:6px}.release small{color:var(--muted);line-height:1.8}
-    .tag{font-size:11px;border:1px solid #454b58;border-radius:999px;padding:5px 8px;color:#ddd;white-space:nowrap}.tag.mandatory{border-color:#9b2634;color:#ff9ca6}.tag.optional{border-color:#315d9b;color:#a8c9ff}
-    footer{text-align:center;color:#646b78;font-size:11px;margin-top:28px}
-    @media(max-width:640px){.wrap{width:min(100% - 22px,980px);padding-top:16px}.card{padding:18px}.grid{grid-template-columns:1fr}header{align-items:flex-start}.version{margin-top:5px}}
+    :root{
+      color-scheme:dark;
+      --bg:#090b10;--surface:#10141c;--surface-2:#151b25;--surface-3:#1b2330;
+      --line:#28313f;--line-soft:#202835;--text:#f4f6fa;--muted:#9aa6b6;
+      --muted-2:#6f7b8c;--red:#f04452;--red-dark:#b91f32;--red-soft:#351820;
+      --green:#42d39a;--green-soft:#122d25;--amber:#f4bd58;--amber-soft:#332817;
+      --blue:#83b8ff;--blue-soft:#17283d;--shadow:0 24px 70px #0007;
+      --radius:20px;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font-family:Tahoma,"Segoe UI",Arial,sans-serif;font-size:14px}
+    button,input,textarea,select{font:inherit}
+    button{cursor:pointer}
+    button:disabled{opacity:.55;cursor:not-allowed;transform:none!important}
+    a{color:inherit;text-decoration:none}
+    .hidden{display:none!important}
+    .muted{color:var(--muted)}
+    .small{font-size:12px}
+    .eyebrow{font-size:11px;letter-spacing:.04em;color:var(--muted);font-weight:700}
+    .brand-mark{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(145deg,#2c303a,#0b0d12);border:1px solid #71313b;box-shadow:0 9px 28px #0007;color:#ff5360;flex:0 0 auto}
+    .brand-mark svg{width:25px;height:25px}
+    .brand-name{font-size:16px;font-weight:800;letter-spacing:-.3px}
+    .brand-caption{font-size:11px;color:var(--muted);margin-top:5px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:42px;padding:0 17px;border-radius:12px;border:1px solid transparent;background:linear-gradient(120deg,var(--red),#c82b3c);color:white;font-weight:700;box-shadow:0 7px 20px #d52d3a24;transition:transform .18s,filter .18s,border-color .18s}
+    .btn:hover{filter:brightness(1.09);transform:translateY(-1px)}
+    .btn svg,.icon-btn svg{width:17px;height:17px}
+    .btn.secondary{background:var(--surface-3);border-color:var(--line);box-shadow:none;color:var(--text)}
+    .btn.ghost{background:transparent;border-color:var(--line);box-shadow:none;color:#d4dbe5}
+    .btn.danger{background:var(--red-soft);border-color:#71303b;color:#ff9da7;box-shadow:none}
+    .btn.small-btn{min-height:34px;padding:0 12px;font-size:11px;border-radius:10px}
+    .icon-btn{width:40px;height:40px;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);color:#d8dfeb}
+    .icon-btn:hover{border-color:#566275;color:#fff}
+    .field{display:flex;flex-direction:column;gap:8px;min-width:0}
+    .field label{font-size:12px;color:#cbd3df;font-weight:700}
+    .field .help{font-size:11px;line-height:1.8;color:var(--muted-2)}
+    .control{width:100%;min-height:46px;border:1px solid #303a49;border-radius:12px;background:#0b0f16;color:var(--text);padding:0 14px;outline:none;transition:border-color .15s,box-shadow .15s}
+    textarea.control{min-height:112px;padding:13px 14px;resize:vertical;line-height:1.9}
+    .control:focus{border-color:var(--red);box-shadow:0 0 0 3px #f044521a}
+    .control::placeholder{color:#667284}
+    input[type=file].control{padding:10px 12px;min-height:48px}
+    .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+    .form-stack{display:grid;gap:18px}
+    .divider{height:1px;background:var(--line-soft);margin:22px 0}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:1px solid var(--line);color:#d8e0ea;background:#141a23}
+    .pill:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+    .pill.success{color:var(--green);background:var(--green-soft);border-color:#245640}
+    .pill.warning{color:var(--amber);background:var(--amber-soft);border-color:#69512d}
+    .pill.info{color:var(--blue);background:var(--blue-soft);border-color:#2a4c73}
+    .pill.muted-pill{color:#aab4c2}
+    .notice{border:1px solid var(--line);background:#151b25;color:#dce4ef;border-radius:13px;padding:12px 14px;font-size:12px;line-height:1.9}
+    .notice.error{border-color:#78313c;background:#30171e;color:#ffc2c8}
+    .notice.success{border-color:#245b44;background:#11291f;color:#b8f1d6}
+    .notice.warning{border-color:#72562b;background:#2c2315;color:#f8d99a}
+    .toast-host{position:fixed;z-index:1000;left:22px;bottom:22px;display:grid;gap:10px;width:min(380px,calc(100vw - 44px))}
+    .toast{padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#171d27;box-shadow:var(--shadow);font-size:12px;line-height:1.8;animation:toastIn .2s ease}
+    .toast.success{border-color:#276148}.toast.error{border-color:#81313e}
+    @keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+
+    /* Login */
+    .login-page{min-height:100vh;display:grid;place-items:center;padding:32px 18px;position:relative;overflow:hidden;background:radial-gradient(ellipse at 12% 10%,#42131d 0,transparent 32%),radial-gradient(ellipse at 90% 92%,#172032 0,transparent 30%),#090b10}
+    .login-page:before{content:"";position:absolute;inset:0;opacity:.13;pointer-events:none;background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);background-size:46px 46px;mask-image:linear-gradient(to bottom,#000,transparent 85%)}
+    .login-shell{position:relative;width:min(1020px,100%);display:grid;grid-template-columns:1.02fr .98fr;border:1px solid #2a303c;border-radius:28px;overflow:hidden;background:#10141c;box-shadow:0 35px 100px #0009}
+    .login-aside{padding:54px 48px;display:flex;flex-direction:column;justify-content:space-between;min-height:610px;position:relative;overflow:hidden;background:linear-gradient(145deg,#1b202b,#0d1017 72%)}
+    .login-aside:after{content:"";position:absolute;width:420px;height:420px;border-radius:50%;border:1px solid #ff53601b;right:-170px;bottom:-170px;box-shadow:0 0 0 35px #ff536008,0 0 0 75px #ff536005}
+    .login-aside .brand{display:flex;align-items:center;gap:14px;position:relative;z-index:1}
+    .login-aside-content{position:relative;z-index:1;margin:55px 0}
+    .login-aside h1{font-size:35px;line-height:1.55;margin:0 0 16px;letter-spacing:-1px}
+    .login-aside h1 span{color:#ff6470}
+    .login-aside p{max-width:380px;color:#aab4c2;line-height:2.1;font-size:13px}
+    .feature-line{display:flex;align-items:center;gap:11px;color:#cbd4e1;font-size:12px;margin-top:18px}
+    .feature-icon{width:28px;height:28px;display:grid;place-items:center;border:1px solid #3b414d;background:#202632;border-radius:9px;color:#ff7c86}
+    .login-aside-foot{position:relative;z-index:1;color:#758091;font-size:11px}
+    .login-form-wrap{padding:52px 48px;display:flex;flex-direction:column;justify-content:center;background:linear-gradient(160deg,#141923,#0f131a)}
+    .login-form-wrap h2{font-size:24px;margin:0 0 10px}
+    .login-form-wrap .intro{color:var(--muted);font-size:12px;line-height:2;margin:0 0 28px}
+    .login-form{display:grid;gap:17px}
+    .password-wrap{position:relative}
+    .password-wrap .control{padding-left:52px}
+    .password-toggle{position:absolute;left:8px;top:7px;width:34px;height:34px;border:0;background:transparent;color:var(--muted);border-radius:8px}
+    .login-footnote{font-size:11px;color:var(--muted-2);line-height:1.9;margin-top:22px}
+    .bootstrap-box{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+    .bootstrap-box summary{cursor:pointer;color:#cbd3df;font-size:12px;font-weight:700;list-style:none;display:flex;align-items:center;justify-content:space-between}
+    .bootstrap-box summary::-webkit-details-marker{display:none}
+    .bootstrap-box summary:after{content:"＋";font-size:17px;color:var(--red)}
+    .bootstrap-box[open] summary:after{content:"−"}
+    .bootstrap-inner{padding-top:14px}
+    .credentials-box{margin-top:12px;padding:14px;border:1px dashed #9a4650;border-radius:12px;background:#1c1319;line-height:2}
+    .credentials-box code{direction:ltr;display:inline-block;user-select:all;color:#fff;font-size:13px}
+    .credentials-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+
+    /* Dashboard shell */
+    .app-shell{min-height:100vh;display:grid;grid-template-columns:260px minmax(0,1fr);background:var(--bg)}
+    .sidebar{position:sticky;top:0;height:100vh;padding:25px 17px 18px;background:#0d1118;border-left:1px solid var(--line-soft);display:flex;flex-direction:column;z-index:20}
+    .sidebar-brand{display:flex;align-items:center;gap:12px;padding:0 8px 26px;border-bottom:1px solid var(--line-soft)}
+    .sidebar-nav{padding:24px 0;display:grid;gap:7px}
+    .nav-caption{font-size:10px;color:#677385;font-weight:800;padding:0 12px 7px}
+    .nav-link{width:100%;height:46px;border:1px solid transparent;background:transparent;color:#9eabba;border-radius:12px;padding:0 13px;display:flex;align-items:center;gap:12px;text-align:right;font-size:12px;font-weight:700;transition:.16s}
+    .nav-link svg{width:18px;height:18px;flex:0 0 auto;opacity:.9}
+    .nav-link:hover{background:#171d27;color:#e8edf5}
+    .nav-link.active{background:linear-gradient(100deg,#321920,#1d151b);border-color:#5a2933;color:#fff;box-shadow:inset -3px 0 0 var(--red)}
+    .nav-link.active svg{color:#ff6975}
+    .sidebar-bottom{margin-top:auto;border-top:1px solid var(--line-soft);padding-top:17px}
+    .account-mini{display:flex;align-items:center;gap:11px;padding:11px;border:1px solid var(--line-soft);background:#121822;border-radius:14px}
+    .avatar{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#b92d40,#531b29);font-weight:800;color:#fff}
+    .account-mini strong{font-size:11px;display:block}.account-mini span{font-size:10px;color:var(--muted);display:block;margin-top:4px}
+    .sidebar-logout{width:100%;margin-top:12px}
+    .main-area{min-width:0;padding:0 34px 48px}
+    .topbar{height:82px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line-soft);margin-bottom:30px}
+    .topbar-left{display:flex;align-items:center;gap:13px}
+    .mobile-menu{display:none}
+    .breadcrumb{font-size:11px;color:var(--muted)}
+    .breadcrumb strong{color:#edf1f7;font-size:13px;display:block;margin-top:5px}
+    .topbar-actions{display:flex;align-items:center;gap:10px}
+    .connection{display:inline-flex;align-items:center;gap:7px;color:var(--green);font-size:11px;padding:8px 11px;border:1px solid #24523f;border-radius:999px;background:#10231d}
+    .connection:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
+    .connection.offline{color:var(--amber);border-color:#604a29;background:#292113}
+    .page-view{display:none;animation:pageIn .2s ease}
+    .page-view.active{display:block}
+    @keyframes pageIn{from{opacity:.4;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+    .page-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:24px}
+    .page-heading h1{font-size:24px;margin:0 0 8px;letter-spacing:-.5px}
+    .page-heading p{margin:0;color:var(--muted);font-size:12px;line-height:1.8}
+    .date-label{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:#111720}
+    .panel-card{background:linear-gradient(155deg,#151b25,#10151d);border:1px solid var(--line);border-radius:var(--radius);padding:23px;box-shadow:0 10px 35px #0002}
+    .panel-card + .panel-card{margin-top:18px}
+    .section-title{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:17px}
+    .section-title h2,.section-title h3{margin:0;font-size:14px}
+    .section-title p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.8}
+    .stats-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px}
+    .stat-card{padding:20px;background:linear-gradient(150deg,#171e29,#111720);border:1px solid var(--line);border-radius:18px;min-width:0;position:relative;overflow:hidden}
+    .stat-card:after{content:"";position:absolute;width:110px;height:110px;border-radius:50%;background:#f044520c;left:-42px;top:-50px}
+    .stat-top{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}
+    .stat-icon{width:34px;height:34px;border:1px solid #4d2a35;border-radius:11px;background:#2a1921;color:#ff7580;display:grid;place-items:center}
+    .stat-icon svg{width:17px;height:17px}
+    .stat-value{font-size:27px;font-weight:800;margin:18px 0 6px;letter-spacing:-.5px}
+    .stat-foot{font-size:10px;color:var(--muted-2)}
+    .hero-card{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:25px 28px;border-radius:19px;border:1px solid #66303a;background:radial-gradient(ellipse at 5% 50%,#6a202d66,transparent 45%),linear-gradient(105deg,#20151d,#171a23);margin-bottom:18px}
+    .hero-card h2{font-size:17px;margin:0 0 8px}.hero-card p{font-size:11px;line-height:1.9;color:#b4bdc9;margin:0;max-width:570px}
+    .hero-symbol{width:62px;height:62px;border-radius:19px;border:1px solid #7d3540;background:#321a22;color:#ff6874;display:grid;place-items:center;flex:0 0 auto}
+    .hero-symbol svg{width:30px;height:30px}
+    .overview-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px}
+    .quick-row{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:13px 0;border-bottom:1px solid var(--line-soft)}
+    .quick-row:last-child{border-bottom:0;padding-bottom:0}
+    .quick-label{font-size:11px;color:var(--muted)}
+    .quick-value{font-size:12px;font-weight:700;text-align:left;overflow-wrap:anywhere}
+    .table-wrap{width:100%;overflow-x:auto}
+    table{width:100%;border-collapse:collapse;min-width:680px}
+    th{padding:13px 12px;text-align:right;color:#7f8b9b;font-size:10px;font-weight:700;border-bottom:1px solid var(--line);white-space:nowrap}
+    td{padding:15px 12px;text-align:right;font-size:11px;color:#dce3ed;border-bottom:1px solid var(--line-soft);vertical-align:middle;line-height:1.8}
+    tbody tr:last-child td{border-bottom:0}
+    tbody tr:hover{background:#ffffff04}
+    .version-cell strong{display:block;font-size:12px;color:#fff}.version-cell span{display:block;color:var(--muted);font-size:10px;margin-top:4px}
+    .table-actions{display:flex;gap:7px;align-items:center}
+    .empty-state{text-align:center;padding:38px 16px;color:var(--muted);font-size:12px;line-height:2}
+    .empty-icon{width:52px;height:52px;border-radius:16px;background:#1a202b;border:1px solid var(--line);display:grid;place-items:center;margin:0 auto 13px;color:#9caabd}
+    .empty-icon svg{width:23px;height:23px}
+    .form-card{max-width:900px}
+    .upload-hint{border:1px dashed #3b4657;background:#111720;border-radius:13px;padding:13px 15px;color:var(--muted);font-size:11px;line-height:1.9}
+    .upload-hint strong{color:#e4eaf3}
+    .file-meta{font-size:11px;color:var(--green);margin-top:7px}
+    .form-footer{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line-soft)}
+    .form-footer p{margin:0;font-size:10px;color:var(--muted);line-height:1.8}
+    .settings-grid{display:grid;grid-template-columns:1fr .8fr;gap:18px}
+    .profile-preview{display:flex;align-items:center;gap:14px;padding:18px;border:1px solid var(--line);border-radius:15px;background:#101620;margin-bottom:20px}
+    .profile-avatar{width:52px;height:52px;border-radius:17px;background:linear-gradient(145deg,#b62b3e,#381923);display:grid;place-items:center;color:#fff;font-size:19px;font-weight:800}
+    .profile-preview strong{display:block;font-size:13px}.profile-preview span{display:block;color:var(--muted);font-size:11px;margin-top:5px}
+    .activity-item{display:flex;align-items:flex-start;gap:13px;padding:15px 0;border-bottom:1px solid var(--line-soft)}
+    .activity-item:last-child{border-bottom:0}
+    .activity-dot{width:34px;height:34px;border-radius:11px;background:#1e2733;border:1px solid #344153;display:grid;place-items:center;color:#b9c9de;flex:0 0 auto}
+    .activity-dot svg{width:16px;height:16px}
+    .activity-content{min-width:0;flex:1}
+    .activity-content strong{font-size:11px;display:block;margin:1px 0 5px}
+    .activity-content p{margin:0;color:var(--muted);font-size:10px;line-height:1.8;overflow-wrap:anywhere}
+    .activity-time{font-size:10px;color:var(--muted-2);white-space:nowrap}
+    .footer-note{text-align:center;color:#566273;font-size:10px;margin-top:36px}
+    .mobile-overlay{display:none}
+
+    @media(max-width:1100px){
+      .main-area{padding:0 24px 40px}
+      .overview-grid,.settings-grid{grid-template-columns:1fr}
+    }
+    @media(max-width:780px){
+      .app-shell{grid-template-columns:1fr}
+      .sidebar{position:fixed;right:0;top:0;width:270px;transform:translateX(105%);transition:transform .22s ease;box-shadow:-20px 0 60px #0008}
+      .sidebar.open{transform:translateX(0)}
+      .mobile-overlay.show{display:block;position:fixed;inset:0;background:#0009;z-index:15}
+      .mobile-menu{display:inline-grid}
+      .main-area{padding:0 17px 35px}
+      .topbar{height:70px;margin-bottom:23px}
+      .stats-grid{grid-template-columns:1fr 1fr}
+      .stats-grid .stat-card:last-child{grid-column:span 2}
+      .page-heading h1{font-size:21px}
+    }
+    @media(max-width:560px){
+      .login-shell{grid-template-columns:1fr;border-radius:22px}
+      .login-aside{display:none}
+      .login-form-wrap{padding:34px 23px}
+      .login-form-wrap h2{font-size:21px}
+      .form-grid{grid-template-columns:1fr}
+      .stats-grid{gap:10px}
+      .stat-card{padding:15px}
+      .stat-value{font-size:23px}
+      .hero-card{padding:19px;align-items:flex-start}
+      .hero-symbol{width:48px;height:48px;border-radius:15px}
+      .hero-card .btn{white-space:nowrap;padding:0 12px;font-size:10px}
+      .panel-card{padding:17px;border-radius:16px}
+      .page-heading{align-items:flex-start;flex-direction:column}
+      .date-label{display:none}
+      .topbar-actions .connection{font-size:0;width:34px;height:34px;padding:0;justify-content:center}
+      .topbar-actions .connection:before{width:8px;height:8px}
+      .form-footer{align-items:flex-start;flex-direction:column}
+      .form-footer .btn{width:100%}
+      .activity-time{display:none}
+    }
   </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="brand">
-      <div class="mark">☎</div>
-      <div><h1>تلفن هوشمند</h1><p>سامانه مدیریت و انتشار نسخه‌های اندروید</p></div>
-    </div>
-    <div class="version">پنل مدیریت · v1</div>
-  </header>
+  <div id="toastHost" class="toast-host" aria-live="polite"></div>
 
-  <section id="authView" class="narrow">
-    <div class="card">
-      <h2>ورود مدیر</h2>
-      <p class="sub">برای مدیریت نسخه‌ها و اطلاعات سازنده وارد شوید.</p>
-      <div class="field"><label for="username">نام کاربری</label><input id="username" autocomplete="username" value="admin" placeholder="نام کاربری"></div>
-      <div class="field"><label for="password">رمز عبور</label><input id="password" type="password" autocomplete="current-password" placeholder="رمز عبور"></div>
-      <div class="actions"><button id="loginBtn">ورود به پنل</button></div>
-      <div id="loginMsg" class="message hidden"></div>
-      <div style="border-top:1px solid var(--line);margin-top:22px;padding-top:18px">
-        <h3>راه‌اندازی نخستین مدیر</h3>
-        <p class="hint">این قسمت فقط برای اولین راه‌اندازی است و پس از ساخت مدیر، کد یک‌بارمصرف دیگر قابل استفاده نخواهد بود.</p>
-        <div class="field"><label for="bootstrapCode">کد راه‌اندازی</label><input id="bootstrapCode" autocomplete="off" placeholder="کد یک‌بارمصرف را وارد کنید"></div>
-        <button id="bootstrapBtn" class="secondary" style="width:100%">ایجاد حساب مدیر</button>
-        <div id="bootstrapMsg" class="message hidden"></div>
-        <div id="credentials" class="credential hidden"></div>
+  <section id="loginView" class="login-page">
+    <div class="login-shell">
+      <aside class="login-aside">
+        <div class="brand">
+          <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7.5 3.5 5 5a2 2 0 0 0-.8 2.4c2.1 5.4 6 9.3 11.4 11.4A2 2 0 0 0 18 18l1.5-2.5-4-3-2 2a13 13 0 0 1-4-4l2-2-3-4Z"/><path d="M14.5 4.5a5 5 0 0 1 5 5M14.5 1.5a8 8 0 0 1 8 8"/></svg></div>
+          <div><div class="brand-name">تلفن هوشمند</div><div class="brand-caption">سامانه مدیریت برنامه اندروید</div></div>
+        </div>
+        <div class="login-aside-content">
+          <div class="eyebrow">TELEFON HOSHand · CONTROL CENTER</div>
+          <h1>مدیریت هوشمند،<br><span>انتشار مطمئن.</span></h1>
+          <p>از یک فضای یکپارچه، نسخه‌های برنامه را منتشر کن، تغییرات را ثبت کن و اطلاعات سازنده را به‌روز نگه دار.</p>
+          <div class="feature-line"><span class="feature-icon">↗</span> انتشار و مدیریت نسخه‌های اندروید</div>
+          <div class="feature-line"><span class="feature-icon">◈</span> کنترل بروزرسانی اختیاری و اجباری</div>
+          <div class="feature-line"><span class="feature-icon">⌁</span> اتصال امن به پایگاه داده</div>
+        </div>
+        <div class="login-aside-foot">محیط مدیریت اختصاصی · نسخه پنل 2.0</div>
+      </aside>
+
+      <div class="login-form-wrap">
+        <div class="eyebrow">ورود امن مدیر</div>
+        <h2>خوش آمدید</h2>
+        <p class="intro">برای ورود به مرکز مدیریت تلفن هوشمند، اطلاعات حساب مدیر را وارد کنید.</p>
+        <form id="loginForm" class="login-form">
+          <div class="field">
+            <label for="username">نام کاربری</label>
+            <input id="username" class="control" autocomplete="username" placeholder="نام کاربری مدیر" value="admin" required>
+          </div>
+          <div class="field">
+            <label for="password">رمز عبور</label>
+            <div class="password-wrap">
+              <input id="password" class="control" type="password" autocomplete="current-password" placeholder="رمز عبور را وارد کنید" required>
+              <button id="togglePassword" class="password-toggle" type="button" aria-label="نمایش رمز عبور">◉</button>
+            </div>
+          </div>
+          <button id="loginBtn" class="btn" type="submit" style="width:100%;margin-top:4px">ورود به پنل <span>←</span></button>
+          <div id="loginMsg" class="notice hidden" role="status"></div>
+        </form>
+
+        <details class="bootstrap-box" id="bootstrapBox">
+          <summary>راه‌اندازی نخستین حساب مدیر</summary>
+          <div class="bootstrap-inner">
+            <p class="small muted" style="line-height:1.9;margin:0 0 13px">اگر هنوز حساب مدیری ساخته نشده، کد یک‌بارمصرف راه‌اندازی را وارد کن. این کد فقط یک بار قابل استفاده است.</p>
+            <div class="field">
+              <label for="bootstrapCode">کد راه‌اندازی</label>
+              <input id="bootstrapCode" class="control" autocomplete="off" placeholder="کد یک‌بارمصرف">
+            </div>
+            <button id="bootstrapBtn" type="button" class="btn secondary" style="width:100%;margin-top:12px">ایجاد حساب مدیر</button>
+            <div id="bootstrapMsg" class="notice hidden" style="margin-top:12px"></div>
+            <div id="credentials" class="credentials-box hidden">
+              <strong>حساب مدیر ایجاد شد؛ رمز را در جای امن ذخیره کن.</strong>
+              <div>نام کاربری: <code id="createdUsername">admin</code></div>
+              <div>رمز عبور: <code id="createdPassword"></code></div>
+              <div class="credentials-actions">
+                <button id="copyCredentials" type="button" class="btn secondary small-btn">کپی اطلاعات ورود</button>
+                <button id="continueLogin" type="button" class="btn small-btn">ادامه و ورود</button>
+              </div>
+            </div>
+          </div>
+        </details>
+        <div class="login-footnote">دسترسی این بخش فقط برای مدیران مجاز است. اطلاعات ورود خود را با دیگران به اشتراک نگذارید.</div>
       </div>
     </div>
   </section>
 
-  <main id="dashboard" class="hidden">
-    <div class="topline">
-      <div><h2>داشبورد مدیریت</h2><p class="sub">مدیریت مستقل برنامه تلفن هوشمند</p></div>
-      <button id="logoutBtn" class="ghost">خروج</button>
-    </div>
-
-    <section class="card">
-      <h3>اطلاعات سازنده</h3>
-      <p class="hint">این نام در صفحه منوی برنامه اندروید نمایش داده می‌شود.</p>
-      <div class="grid">
-        <div class="field"><label for="firstName">نام</label><input id="firstName" maxlength="80" placeholder="نام سازنده"></div>
-        <div class="field"><label for="lastName">نام خانوادگی</label><input id="lastName" maxlength="100" placeholder="نام خانوادگی سازنده"></div>
+  <div id="appShell" class="app-shell hidden">
+    <div id="mobileOverlay" class="mobile-overlay"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7.5 3.5 5 5a2 2 0 0 0-.8 2.4c2.1 5.4 6 9.3 11.4 11.4A2 2 0 0 0 18 18l1.5-2.5-4-3-2 2a13 13 0 0 1-4-4l2-2-3-4Z"/></svg></div>
+        <div><div class="brand-name">تلفن هوشمند</div><div class="brand-caption">مرکز کنترل و مدیریت</div></div>
       </div>
-      <button id="saveCreatorBtn">ذخیره اطلاعات سازنده</button>
-      <div id="creatorMsg" class="message hidden"></div>
-    </section>
 
-    <section class="card">
-      <h3>انتشار نسخه جدید</h3>
-      <p class="hint">فایل APK را بارگذاری کن، شماره نسخه را دستی ثبت کن و نوع بروزرسانی را مشخص کن. پس از انتشار، برنامه‌های نصب‌شده نسخه جدید را بررسی می‌کنند.</p>
-      <div class="grid">
-        <div class="field"><label for="versionName">نام نسخه، مانند 1.2.0</label><input id="versionName" placeholder="1.2.0"></div>
-        <div class="field"><label for="versionCode">کد نسخه (عدد بزرگ‌تر از نسخه قبلی)</label><input id="versionCode" type="number" min="2" step="1" placeholder="3"></div>
+      <nav class="sidebar-nav" aria-label="منوی اصلی">
+        <div class="nav-caption">مدیریت سامانه</div>
+        <button class="nav-link active" data-page="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg> نمای کلی</button>
+        <button class="nav-link" data-page="releases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg> نسخه‌های منتشرشده</button>
+        <button class="nav-link" data-page="publish"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg> انتشار نسخه جدید</button>
+        <div class="nav-caption" style="margin-top:18px">تنظیمات و گزارش‌ها</div>
+        <button class="nav-link" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg> اطلاعات سازنده</button>
+        <button class="nav-link" data-page="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h3l2-7 4 14 2-7h5"/></svg> گزارش فعالیت‌ها</button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="account-mini">
+          <div class="avatar">A</div>
+          <div><strong>مدیر سامانه</strong><span>دسترسی مدیریت</span></div>
+          <span class="pill success" style="margin-right:auto">فعال</span>
+        </div>
+        <button id="logoutBtn" class="btn ghost sidebar-logout">خروج امن از حساب</button>
       </div>
-      <div class="grid">
-        <div class="field"><label for="updatePolicy">نوع بروزرسانی</label><select id="updatePolicy"><option value="optional">اختیاری</option><option value="mandatory">اجباری</option></select></div>
-        <div class="field"><label for="apkFile">فایل APK</label><input id="apkFile" type="file" accept=".apk,application/vnd.android.package-archive"></div>
-      </div>
-      <div class="field"><label for="releaseNotes">تغییرات این نسخه</label><textarea id="releaseNotes" placeholder="ویژگی‌های جدید، اصلاح خطاها و تغییرات..."></textarea></div>
-      <button id="publishBtn" style="width:100%">بارگذاری و انتشار نسخه</button>
-      <div id="publishMsg" class="message hidden"></div>
-    </section>
+    </aside>
 
-    <section class="card">
-      <div class="topline"><h3 style="margin:0">نسخه‌های منتشرشده</h3><span id="releaseCount" class="status">۰ نسخه</span></div>
-      <div id="releaseList"><p class="hint">در حال دریافت اطلاعات...</p></div>
-    </section>
-  </main>
-  <footer>Telefon Hooshmand · مدیریت نسخه‌ها و تنظیمات برنامه</footer>
-</div>
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobileMenu" class="icon-btn mobile-menu" type="button" aria-label="باز کردن منو">☰</button>
+          <div class="breadcrumb"><span>تلفن هوشمند / پنل مدیریت</span><strong id="currentPageTitle">نمای کلی</strong></div>
+        </div>
+        <div class="topbar-actions">
+          <span id="connectionStatus" class="connection">اتصال برقرار است</span>
+          <button id="refreshBtn" class="icon-btn" type="button" aria-label="بروزرسانی اطلاعات" title="بروزرسانی اطلاعات">↻</button>
+          <div class="avatar">A</div>
+        </div>
+      </header>
 
-<script type="module">
-  import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+      <section id="page-overview" class="page-view active">
+        <div class="page-heading">
+          <div><h1>نمای کلی</h1><p>خلاصه وضعیت برنامه و آخرین فعالیت‌های سامانه.</p></div>
+          <div id="todayLabel" class="date-label"></div>
+        </div>
 
-  const SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
-  const BOOTSTRAP_URL = SUPABASE_URL + "/functions/v1/th-admin-bootstrap";
-  const ADMIN_EMAIL = "admin@telefon-hooshmand.invalid";
-  const BUCKET = "telefon-hooshmand-apks";
-  const db = createClient(SUPABASE_URL, SUPABASE_KEY);
-  let currentUser = null;
+        <div class="stats-grid">
+          <article class="stat-card">
+            <div class="stat-top"><span>آخرین نسخه منتشرشده</span><span class="stat-icon">↗</span></div>
+            <div id="statLatest" class="stat-value">—</div>
+            <div id="statLatestFoot" class="stat-foot">هنوز نسخه‌ای منتشر نشده است</div>
+          </article>
+          <article class="stat-card">
+            <div class="stat-top"><span>تعداد نسخه‌های ثبت‌شده</span><span class="stat-icon">▤</span></div>
+            <div id="statCount" class="stat-value">۰</div>
+            <div class="stat-foot">شامل نسخه‌های فعال و آرشیوشده</div>
+          </article>
+          <article class="stat-card">
+            <div class="stat-top"><span>وضعیت انتشار</span><span class="stat-icon">◉</span></div>
+            <div id="statStatus" class="stat-value" style="font-size:20px">—</div>
+            <div id="statStatusFoot" class="stat-foot">وضعیت آخرین انتشار</div>
+          </article>
+        </div>
 
-  const $ = (id) => document.getElementById(id);
-  function message(id, text, kind="") {
-    const el = $(id); el.textContent = text; el.className = "message" + (kind ? " " + kind : "");
-  }
-  function show(id, visible=true) { $(id).classList.toggle("hidden", !visible); }
-  function setBusy(id, busy, label) { const b=$(id); if (!b.dataset.label) b.dataset.label=b.textContent; b.disabled=busy; b.textContent=busy ? label : b.dataset.label; }
+        <div class="hero-card">
+          <div><h2>نسخه تازه‌ای برای انتشار داری؟</h2><p>فایل APK را بارگذاری کن، تغییرات نسخه را بنویس و مشخص کن بروزرسانی برای کاربران اختیاری باشد یا اجباری.</p></div>
+          <button class="btn" data-goto="publish">انتشار نسخه جدید <span>←</span></button>
+          <div class="hero-symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg></div>
+        </div>
 
-  async function checkSession() {
-    const { data:{session} } = await db.auth.getSession();
-    if (!session) return;
-    const { data, error } = await db.from("th_admins").select("username").eq("user_id", session.user.id).maybeSingle();
-    if (error || !data) { await db.auth.signOut(); return; }
-    currentUser = session.user; await showDashboard();
-  }
+        <div class="overview-grid">
+          <section class="panel-card">
+            <div class="section-title"><div><h2>آخرین نسخه‌ها</h2><p>آخرین نسخه‌های ثبت‌شده در سامانه</p></div><button class="btn ghost small-btn" data-goto="releases">مشاهده همه</button></div>
+            <div id="overviewReleases"></div>
+          </section>
+          <section class="panel-card">
+            <div class="section-title"><div><h2>وضعیت سامانه</h2><p>اطلاعات اتصال و تنظیمات برنامه</p></div><span class="pill success">فعال</span></div>
+            <div class="quick-row"><span class="quick-label">پایگاه داده</span><span class="quick-value">Supabase</span></div>
+            <div class="quick-row"><span class="quick-label">میزبانی پنل</span><span class="quick-value">GitHub Pages</span></div>
+            <div class="quick-row"><span class="quick-label">فضای فایل‌ها</span><span class="quick-value">ذخیره‌سازی APK</span></div>
+            <div class="quick-row"><span class="quick-label">نام سازنده</span><span id="overviewCreator" class="quick-value">ثبت نشده</span></div>
+            <div class="quick-row"><span class="quick-label">آخرین همگام‌سازی</span><span id="lastSync" class="quick-value">—</span></div>
+          </section>
+        </div>
+      </section>
 
-  $("loginBtn").addEventListener("click", async () => {
-    const username=$("username").value.trim();
-    const password=$("password").value;
-    if (!username || !password) return message("loginMsg","نام کاربری و رمز عبور را وارد کنید.","error");
-    setBusy("loginBtn",true,"در حال ورود...");
-    const { data, error } = await db.auth.signInWithPassword({ email: username.toLowerCase()==="admin" ? ADMIN_EMAIL : username, password });
-    setBusy("loginBtn",false);
-    if (error) return message("loginMsg","ورود ناموفق بود. نام کاربری یا رمز عبور را بررسی کنید.","error");
-    const { data: adminRow, error: roleError } = await db.from("th_admins").select("username").eq("user_id",data.user.id).maybeSingle();
-    if (roleError || !adminRow) { await db.auth.signOut(); return message("loginMsg","این حساب دسترسی مدیر پنل را ندارد.","error"); }
-    currentUser=data.user; await showDashboard();
-  });
+      <section id="page-releases" class="page-view">
+        <div class="page-heading">
+          <div><h1>نسخه‌های منتشرشده</h1><p>مدیریت تاریخچه انتشار و مشاهده وضعیت بروزرسانی کاربران.</p></div>
+          <button class="btn" data-goto="publish">＋ انتشار نسخه جدید</button>
+        </div>
+        <section class="panel-card">
+          <div class="section-title"><div><h2>تاریخچه نسخه‌ها</h2><p>نسخه فعال برنامه در بالای فهرست نمایش داده می‌شود.</p></div><span id="releaseCount" class="pill info">۰ نسخه</span></div>
+          <div id="releaseTable"></div>
+        </section>
+      </section>
 
-  $("bootstrapBtn").addEventListener("click", async () => {
-    const code=$("bootstrapCode").value.trim();
-    if (!code) return message("bootstrapMsg","کد راه‌اندازی را وارد کنید.","error");
-    setBusy("bootstrapBtn",true,"در حال ایجاد مدیر...");
-    try {
-      const response=await fetch(BOOTSTRAP_URL,{method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY},body:JSON.stringify({bootstrap_code:code})});
-      const result=await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error || "راه‌اندازی انجام نشد.");
-      $("credentials").innerHTML = '<strong>حساب مدیر ایجاد شد؛ این رمز را همین حالا ذخیره کن.</strong><br>نام کاربری: <code>admin</code><br>رمز عبور: <code></code><br><button id="copyCredentials" class="secondary" style="margin-top:12px">کپی اطلاعات ورود</button>';
-      $("credentials").querySelectorAll("code")[1].textContent=result.password;
-      show("credentials");
-      $("copyCredentials").addEventListener("click",()=>navigator.clipboard.writeText("نام کاربری: admin\nرمز عبور: "+result.password));
-      message("bootstrapMsg","مدیر با موفقیت ساخته شد. در حال ورود به پنل...","success");
-      $("username").value=result.username;
-      $("password").value=result.password;
-      message("bootstrapMsg","حساب مدیر ایجاد شد. اطلاعات ورود را ذخیره کن و سپس روی «ورود به پنل» بزن.","success");
-    } catch (e) {
-      message("bootstrapMsg",e.message || "خطا در راه‌اندازی مدیر.","error");
-    } finally { setBusy("bootstrapBtn",false); }
-  });
+      <section id="page-publish" class="page-view">
+        <div class="page-heading">
+          <div><h1>انتشار نسخه جدید</h1><p>نسخه جدید برنامه را بارگذاری و برای کاربران منتشر کن.</p></div>
+          <span class="pill warning">انتشار کنترل‌شده</span>
+        </div>
+        <section class="panel-card form-card">
+          <div class="section-title"><div><h2>مشخصات انتشار</h2><p>اطلاعات نسخه باید با مشخصات APK ساخته‌شده مطابقت داشته باشد.</p></div></div>
+          <form id="publishForm" class="form-stack">
+            <div class="form-grid">
+              <div class="field"><label for="versionName">نام نسخه</label><input id="versionName" class="control" placeholder="برای مثال 1.2.0" maxlength="40" required><span class="help">نسخه‌ای که در برنامه و پنل نمایش داده می‌شود.</span></div>
+              <div class="field"><label for="versionCode">کد نسخه</label><input id="versionCode" class="control" type="number" min="1" step="1" placeholder="برای مثال 3" required><span class="help">باید از کد آخرین نسخه ثبت‌شده بیشتر باشد.</span></div>
+            </div>
+            <div class="form-grid">
+              <div class="field"><label for="updatePolicy">سیاست بروزرسانی</label><select id="updatePolicy" class="control"><option value="optional">اختیاری — کاربر می‌تواند بعداً نصب کند</option><option value="mandatory">اجباری — کاربر باید بروزرسانی کند</option></select></div>
+              <div class="field"><label for="apkFile">فایل نصب اندروید (APK)</label><input id="apkFile" class="control" type="file" accept=".apk,application/vnd.android.package-archive" required><span id="fileMeta" class="file-meta hidden"></span></div>
+            </div>
+            <div class="field"><label for="releaseNotes">تغییرات این نسخه</label><textarea id="releaseNotes" class="control" placeholder="ویژگی‌های جدید، اصلاح خطاها و تغییرات این نسخه را بنویس..." maxlength="5000"></textarea><span class="help">این توضیحات در پنل تاریخچه نسخه‌ها ثبت می‌شود و در پیام بروزرسانی برنامه نمایش داده خواهد شد.</span></div>
+            <div class="upload-hint"><strong>نکته مهم:</strong> برای نصب بروزرسانی روی نسخه قبلی، APK باید با همان کلید امضای ثابت برنامه ساخته شده باشد. فایل‌های APK تا سقف ۱۵۰ مگابایت پذیرفته می‌شوند.</div>
+            <div id="publishMsg" class="notice hidden"></div>
+            <div class="form-footer"><p>با انتخاب «انتشار نسخه»، نسخه جدید فعال می‌شود و نسخه قبلی به آرشیو منتقل خواهد شد.</p><button id="publishBtn" class="btn" type="submit">بارگذاری و انتشار نسخه <span>←</span></button></div>
+          </form>
+        </section>
+      </section>
 
-  async function showDashboard() {
-    show("authView",false); show("dashboard",true);
-    await Promise.all([loadCreator(),loadReleases()]);
-  }
+      <section id="page-settings" class="page-view">
+        <div class="page-heading"><div><h1>اطلاعات سازنده</h1><p>نام و نام خانوادگی سازنده در صفحه اطلاعات برنامه اندروید نمایش داده می‌شود.</p></div></div>
+        <div class="settings-grid">
+          <section class="panel-card">
+            <div class="section-title"><div><h2>مشخصات سازنده</h2><p>اطلاعات ثبت‌شده در برنامه تلفن هوشمند</p></div><span class="pill info">عمومی</span></div>
+            <div class="profile-preview"><div id="creatorInitials" class="profile-avatar">؟</div><div><strong id="creatorPreview">نام سازنده ثبت نشده</strong><span>سازنده برنامه تلفن هوشمند</span></div></div>
+            <form id="creatorForm" class="form-stack">
+              <div class="form-grid">
+                <div class="field"><label for="firstName">نام</label><input id="firstName" class="control" maxlength="80" placeholder="نام سازنده" required></div>
+                <div class="field"><label for="lastName">نام خانوادگی</label><input id="lastName" class="control" maxlength="100" placeholder="نام خانوادگی سازنده" required></div>
+              </div>
+              <div id="creatorMsg" class="notice hidden"></div>
+              <button id="saveCreatorBtn" class="btn" type="submit">ذخیره اطلاعات سازنده</button>
+            </form>
+          </section>
+          <section class="panel-card">
+            <div class="section-title"><div><h2>محل نمایش اطلاعات</h2><p>نمایش در نسخه اندروید</p></div></div>
+            <div class="notice">نام و نام خانوادگی ذخیره‌شده در این بخش، از پایگاه داده خوانده می‌شود و در صفحه «درباره برنامه» در تلفن هوشمند نمایش داده خواهد شد.</div>
+            <div class="divider"></div>
+            <div class="quick-row"><span class="quick-label">نام برنامه</span><span class="quick-value">تلفن هوشمند</span></div>
+            <div class="quick-row"><span class="quick-label">نسخه فعلی سورس</span><span class="quick-value">1.1.0</span></div>
+            <div class="quick-row"><span class="quick-label">شناسه برنامه</span><span class="quick-value" dir="ltr">com.telefonhooshmand.app</span></div>
+          </section>
+        </div>
+      </section>
 
-  $("logoutBtn").addEventListener("click",async()=>{await db.auth.signOut();currentUser=null;show("dashboard",false);show("authView",true);});
+      <section id="page-activity" class="page-view">
+        <div class="page-heading"><div><h1>گزارش فعالیت‌ها</h1><p>رویدادهای مدیریتی و تغییرات ثبت‌شده در سامانه.</p></div></div>
+        <section class="panel-card">
+          <div class="section-title"><div><h2>تاریخچه عملیات</h2><p>گزارش‌ها از پایگاه داده خوانده می‌شوند.</p></div><span id="activityCount" class="pill info">۰ رویداد</span></div>
+          <div id="activityList"></div>
+        </section>
+      </section>
 
-  async function loadCreator() {
-    const {data,error}=await db.from("th_app_settings").select("creator_first_name,creator_last_name").eq("id",1).single();
-    if(error) return message("creatorMsg","دریافت اطلاعات سازنده ناموفق بود.","error");
-    $("firstName").value=data.creator_first_name || "";
-    $("lastName").value=data.creator_last_name || "";
-  }
+      <div class="footer-note">تلفن هوشمند · مرکز مدیریت نسخه‌ها · نسخه پنل 2.0</div>
+    </main>
+  </div>
 
-  $("saveCreatorBtn").addEventListener("click",async()=>{
-    setBusy("saveCreatorBtn",true,"در حال ذخیره...");
-    const {error}=await db.from("th_app_settings").update({
-      creator_first_name:$("firstName").value.trim(),
-      creator_last_name:$("lastName").value.trim(),
-      updated_at:new Date().toISOString(),
-      updated_by:currentUser.id
-    }).eq("id",1);
-    setBusy("saveCreatorBtn",false);
-    if(error) return message("creatorMsg","ذخیره اطلاعات انجام نشد: "+error.message,"error");
-    await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:"creator_updated",details:{first_name:$("firstName").value.trim(),last_name:$("lastName").value.trim()}});
-    message("creatorMsg","اطلاعات سازنده ذخیره شد.","success");
-  });
+  <script type="module">
+    import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
-  async function loadReleases() {
-    const {data,error}=await db.from("th_app_releases").select("id,version_name,version_code,release_notes,update_policy,is_published,published_at").order("version_code",{ascending:false}).limit(30);
-    if(error) { $("releaseList").textContent="دریافت نسخه‌ها ناموفق بود."; return; }
-    $("releaseCount").textContent=data.length+" نسخه";
-    if(!data.length) { $("releaseList").innerHTML='<p class="hint">هنوز نسخه‌ای منتشر نشده است.</p>'; return; }
-    $("releaseList").innerHTML=data.map(r=>'<div class="release"><div><strong>نسخه '+escapeHtml(r.version_name)+' · کد '+r.version_code+'</strong><small>'+escapeHtml(r.release_notes || "بدون توضیحات")+'<br>'+ (r.published_at ? new Date(r.published_at).toLocaleString("fa-IR") : "تاریخ ثبت نشده")+'</small></div><span class="tag '+r.update_policy+'">'+(r.update_policy==="mandatory"?"اجباری":"اختیاری")+(r.is_published?" · فعال":" · آرشیو")+'</span></div>').join("");
-  }
+    const SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
+    const ADMIN_EMAIL = "admin@telefon-hooshmand.invalid";
+    const BOOTSTRAP_URL = SUPABASE_URL + "/functions/v1/th-admin-bootstrap";
+    const BUCKET = "telefon-hooshmand-apks";
+    const MAX_APK_SIZE = 150 * 1024 * 1024;
+    const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    });
 
-  function escapeHtml(s) { return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+    const $ = (id) => document.getElementById(id);
+    let currentUser = null;
+    let releases = [];
+    let creatorName = "";
+    let currentPage = "overview";
 
-  $("publishBtn").addEventListener("click",async()=>{
-    const versionName=$("versionName").value.trim();
-    const versionCode=Number($("versionCode").value);
-    const policy=$("updatePolicy").value;
-    const notes=$("releaseNotes").value.trim();
-    const file=$("apkFile").files[0];
-    if(!versionName || !Number.isInteger(versionCode) || versionCode<1 || !file) return message("publishMsg","نام نسخه، کد عددی نسخه و فایل APK را کامل کنید.","error");
-    if(!file.name.toLowerCase().endsWith(".apk")) return message("publishMsg","فقط فایل با پسوند APK پذیرفته می‌شود.","error");
-    const {data:latest}=await db.from("th_app_releases").select("version_code").order("version_code",{ascending:false}).limit(1).maybeSingle();
-    if(latest && versionCode<=latest.version_code) return message("publishMsg","کد نسخه باید از آخرین نسخه ثبت‌شده بزرگ‌تر باشد.","error");
-    setBusy("publishBtn",true,"در حال بارگذاری و انتشار...");
-    try {
-      const safeName="TelefonHooshmand-"+versionName.replace(/[^0-9A-Za-z._-]/g,"_")+".apk";
-      const objectPath="releases/"+versionCode+"/"+safeName;
-      const {error:uploadError}=await db.storage.from(BUCKET).upload(objectPath,file,{contentType:"application/vnd.android.package-archive",upsert:true});
-      if(uploadError) throw uploadError;
-      const {data:release,error:insertError}=await db.from("th_app_releases").insert({
-        version_name:versionName,version_code:versionCode,release_notes:notes,
-        update_policy:policy,apk_object_path:objectPath,min_supported_version_code:1,
-        is_published:true,published_at:new Date().toISOString(),created_by:currentUser.id
-      }).select().single();
-      if(insertError) throw insertError;
-      await db.from("th_app_releases").update({is_published:false}).eq("is_published",true).neq("id",release.id);
-      await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:"release_published",details:{version_name:versionName,version_code:versionCode,update_policy:policy,apk_object_path:objectPath}});
-      message("publishMsg","نسخه "+versionName+" با موفقیت منتشر شد.","success");
-      $("versionName").value=""; $("versionCode").value=""; $("releaseNotes").value=""; $("apkFile").value="";
-      await loadReleases();
-    } catch(e) {
-      message("publishMsg","انتشار ناموفق بود: "+(e.message || "خطای ناشناخته"),"error");
-    } finally { setBusy("publishBtn",false); }
-  });
+    function setVisible(id, visible) { $(id).classList.toggle("hidden", !visible); }
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, function (ch) {
+        return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[ch];
+      });
+    }
+    function faNumber(value) { return new Intl.NumberFormat("fa-IR").format(value); }
+    function formatDate(value, withTime) {
+      if (!value) return "—";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "—";
+      return new Intl.DateTimeFormat("fa-IR", withTime
+        ? { year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit" }
+        : { year:"numeric",month:"short",day:"numeric" }).format(date);
+    }
+    function toast(text, kind) {
+      const node = document.createElement("div");
+      node.className = "toast " + (kind || "");
+      node.textContent = text;
+      $("toastHost").appendChild(node);
+      window.setTimeout(() => node.remove(), 4800);
+    }
+    function notice(id, text, kind) {
+      const node = $(id);
+      node.textContent = text;
+      node.className = "notice" + (kind ? " " + kind : "");
+      node.classList.remove("hidden");
+    }
+    function clearNotice(id) { $(id).classList.add("hidden"); }
+    function busy(id, state, label) {
+      const button = $(id);
+      if (!button.dataset.originalLabel) button.dataset.originalLabel = button.innerHTML;
+      button.disabled = state;
+      button.innerHTML = state ? label : button.dataset.originalLabel;
+    }
+    async function copyText(value) {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(value);
+        } else {
+          const field = document.createElement("textarea");
+          field.value = value;
+          field.style.position = "fixed";
+          field.style.opacity = "0";
+          document.body.appendChild(field);
+          field.select();
+          document.execCommand("copy");
+          field.remove();
+        }
+        toast("اطلاعات کپی شد.", "success");
+      } catch (_) {
+        toast("کپی خودکار انجام نشد؛ متن را انتخاب و کپی کن.", "error");
+      }
+    }
+    function setConnection(online) {
+      const node = $("connectionStatus");
+      node.textContent = online ? "اتصال برقرار است" : "اختلال در اتصال";
+      node.classList.toggle("offline", !online);
+    }
+    function pageTitle(page) {
+      return {
+        overview:"نمای کلی",
+        releases:"نسخه‌های منتشرشده",
+        publish:"انتشار نسخه جدید",
+        settings:"اطلاعات سازنده",
+        activity:"گزارش فعالیت‌ها"
+      }[page] || "پنل مدیریت";
+    }
+    function showPage(page) {
+      currentPage = page;
+      document.querySelectorAll(".page-view").forEach(el => el.classList.remove("active"));
+      $("page-" + page).classList.add("active");
+      document.querySelectorAll(".nav-link").forEach(el => el.classList.toggle("active", el.dataset.page === page));
+      $("currentPageTitle").textContent = pageTitle(page);
+      $("sidebar").classList.remove("open");
+      $("mobileOverlay").classList.remove("show");
+      if (page === "activity") loadActivity();
+      if (page === "releases") renderReleases();
+    }
+    function initials(name) {
+      const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+      return parts.slice(0,2).map(p => p[0]).join("") || "؟";
+    }
+    function updateCreatorPreview() {
+      const full = ( $("firstName").value.trim() + " " + $("lastName").value.trim() ).trim();
+      $("creatorPreview").textContent = full || "نام سازنده ثبت نشده";
+      $("creatorInitials").textContent = initials(full);
+    }
+    function updateOverview() {
+      const active = releases.find(r => r.is_published);
+      $("statLatest").textContent = active ? active.version_name : "—";
+      $("statLatestFoot").textContent = active ? "کد نسخه " + faNumber(active.version_code) : "هنوز نسخه‌ای منتشر نشده است";
+      $("statCount").textContent = faNumber(releases.length);
+      $("statStatus").textContent = active ? "منتشرشده" : "بدون نسخه فعال";
+      $("statStatus").style.color = active ? "var(--green)" : "var(--amber)";
+      $("statStatusFoot").textContent = active
+        ? (active.update_policy === "mandatory" ? "بروزرسانی اجباری فعال است" : "بروزرسانی اختیاری فعال است")
+        : "برای فعال‌سازی، نسخه‌ای منتشر کن";
+      $("overviewCreator").textContent = creatorName || "ثبت نشده";
+      $("lastSync").textContent = formatDate(new Date().toISOString(), true);
+      $("todayLabel").textContent = new Intl.DateTimeFormat("fa-IR", { weekday:"long",year:"numeric",month:"long",day:"numeric" }).format(new Date());
+      const recent = releases.slice(0,3);
+      if (!recent.length) {
+        $("overviewReleases").innerHTML = '<div class="empty-state"><div class="empty-icon">▤</div>هنوز نسخه‌ای ثبت نشده است.<br>اولین نسخه را از بخش انتشار نسخه جدید اضافه کن.</div>';
+      } else {
+        $("overviewReleases").innerHTML = recent.map(r =>
+          '<div class="quick-row"><div><div class="quick-value">نسخه ' + escapeHtml(r.version_name) + '</div><div class="quick-label">کد ' + faNumber(r.version_code) + ' · ' + formatDate(r.published_at || r.created_at, false) + '</div></div><span class="pill ' + (r.is_published ? "success" : "muted-pill") + '">' + (r.is_published ? "فعال" : "آرشیو") + '</span></div>'
+        ).join("");
+      }
+    }
+    function renderReleases() {
+      $("releaseCount").textContent = faNumber(releases.length) + " نسخه";
+      if (!releases.length) {
+        $("releaseTable").innerHTML = '<div class="empty-state"><div class="empty-icon">▤</div>هنوز نسخه‌ای در سامانه ثبت نشده است.</div>';
+        return;
+      }
+      const rows = releases.map(r => {
+        const policy = r.update_policy === "mandatory"
+          ? '<span class="pill warning">اجباری</span>'
+          : '<span class="pill info">اختیاری</span>';
+        const status = r.is_published
+          ? '<span class="pill success">نسخه فعال</span>'
+          : '<span class="pill muted-pill">آرشیوشده</span>';
+        const action = r.is_published
+          ? '<button class="btn danger small-btn" type="button" data-unpublish="' + escapeHtml(r.id) + '">غیرفعال‌سازی</button>'
+          : '<span class="muted small">—</span>';
+        return '<tr><td><div class="version-cell"><strong>نسخه ' + escapeHtml(r.version_name) + '</strong><span>کد ' + faNumber(r.version_code) + '</span></div></td><td>' + policy + '</td><td>' + status + '</td><td>' + formatDate(r.published_at || r.created_at, true) + '</td><td><div class="table-actions">' + action + '</div></td></tr>';
+      }).join("");
+      $("releaseTable").innerHTML = '<div class="table-wrap"><table><thead><tr><th>نسخه</th><th>سیاست بروزرسانی</th><th>وضعیت</th><th>تاریخ انتشار</th><th>عملیات</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    }
+    async function loadCreator() {
+      const { data, error } = await db.from("th_app_settings")
+        .select("creator_first_name,creator_last_name")
+        .eq("id",1).maybeSingle();
+      if (error) throw error;
+      const first = data?.creator_first_name || "";
+      const last = data?.creator_last_name || "";
+      $("firstName").value = first;
+      $("lastName").value = last;
+      creatorName = (first + " " + last).trim();
+      updateCreatorPreview();
+    }
+    async function loadReleases() {
+      const { data, error } = await db.from("th_app_releases")
+        .select("id,version_name,version_code,release_notes,update_policy,is_published,published_at,created_at,apk_object_path")
+        .order("version_code",{ascending:false}).limit(100);
+      if (error) throw error;
+      releases = data || [];
+      updateOverview();
+      renderReleases();
+    }
+    async function loadActivity() {
+      const { data, error } = await db.from("th_app_audit_logs")
+        .select("id,action,details,created_at")
+        .order("created_at",{ascending:false}).limit(60);
+      if (error) {
+        $("activityList").innerHTML = '<div class="notice error">دریافت گزارش‌ها ناموفق بود: ' + escapeHtml(error.message) + '</div>';
+        return;
+      }
+      const logs = data || [];
+      $("activityCount").textContent = faNumber(logs.length) + " رویداد";
+      if (!logs.length) {
+        $("activityList").innerHTML = '<div class="empty-state"><div class="empty-icon">⌁</div>هنوز فعالیتی ثبت نشده است.</div>';
+        return;
+      }
+      const labels = {
+        initial_admin_created:"ایجاد حساب مدیر",
+        creator_updated:"بروزرسانی اطلاعات سازنده",
+        release_published:"انتشار نسخه جدید",
+        release_unpublished:"غیرفعال‌سازی نسخه"
+      };
+      $("activityList").innerHTML = logs.map(log => {
+        const detail = log.details || {};
+        let summary = "";
+        if (log.action === "release_published") summary = "نسخه " + (detail.version_name || "") + " · کد " + (detail.version_code || "");
+        else if (log.action === "creator_updated") summary = ((detail.first_name || "") + " " + (detail.last_name || "")).trim();
+        else if (log.action === "release_unpublished") summary = "شناسه نسخه: " + (detail.release_id || "—");
+        else summary = "عملیات مدیریتی سامانه";
+        return '<div class="activity-item"><div class="activity-dot">⌁</div><div class="activity-content"><strong>' + escapeHtml(labels[log.action] || log.action) + '</strong><p>' + escapeHtml(summary) + '</p></div><div class="activity-time">' + formatDate(log.created_at,true) + '</div></div>';
+      }).join("");
+    }
+    async function refreshAll() {
+      try {
+        await Promise.all([loadCreator(),loadReleases()]);
+        setConnection(true);
+        if (currentPage === "activity") await loadActivity();
+        toast("اطلاعات سامانه بروزرسانی شد.", "success");
+      } catch (error) {
+        setConnection(false);
+        toast("دریافت اطلاعات ناموفق بود: " + (error.message || "خطای ارتباط"), "error");
+      }
+    }
+    async function showDashboard() {
+      setVisible("loginView",false);
+      setVisible("appShell",true);
+      setConnection(true);
+      await refreshAll();
+      showPage("overview");
+    }
+    async function checkSession() {
+      try {
+        const { data, error } = await db.auth.getSession();
+        if (error) throw error;
+        if (!data.session) return;
+        const { data: adminRow, error: roleError } = await db.from("th_admins")
+          .select("username").eq("user_id",data.session.user.id).maybeSingle();
+        if (roleError || !adminRow) {
+          await db.auth.signOut();
+          return;
+        }
+        currentUser = data.session.user;
+        await showDashboard();
+      } catch (error) {
+        setConnection(false);
+        notice("loginMsg","ارتباط با سامانه برقرار نشد. اتصال اینترنت را بررسی و دوباره تلاش کن.","error");
+      }
+    }
 
-  checkSession();
-</script>
+    $("loginForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      clearNotice("loginMsg");
+      const username = $("username").value.trim();
+      const password = $("password").value;
+      if (!username || !password) return notice("loginMsg","نام کاربری و رمز عبور را وارد کن.","error");
+      busy("loginBtn",true,"در حال بررسی اطلاعات...");
+      try {
+        const email = username.toLowerCase() === "admin" ? ADMIN_EMAIL : username;
+        const { data, error } = await db.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        const { data: adminRow, error: roleError } = await db.from("th_admins")
+          .select("username").eq("user_id",data.user.id).maybeSingle();
+        if (roleError || !adminRow) {
+          await db.auth.signOut();
+          throw new Error("این حساب دسترسی مدیریت پنل را ندارد.");
+        }
+        currentUser = data.user;
+        await showDashboard();
+      } catch (error) {
+        const text = error.message && /fetch|network|load failed/i.test(error.message)
+          ? "ارتباط با سرور برقرار نشد. اینترنت یا مسدود نبودن Supabase را بررسی کن."
+          : "ورود انجام نشد. نام کاربری و رمز عبور را بررسی کن.";
+        notice("loginMsg",text,"error");
+      } finally {
+        busy("loginBtn",false,"ورود به پنل");
+      }
+    });
+
+    $("togglePassword").addEventListener("click",() => {
+      $("password").type = $("password").type === "password" ? "text" : "password";
+    });
+
+    $("bootstrapBtn").addEventListener("click",async() => {
+      const code = $("bootstrapCode").value.trim();
+      if (!code) return notice("bootstrapMsg","کد راه‌اندازی را وارد کن.","error");
+      clearNotice("bootstrapMsg");
+      busy("bootstrapBtn",true,"در حال ایجاد حساب مدیر...");
+      try {
+        const response = await fetch(BOOTSTRAP_URL,{
+          method:"POST",
+          headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY},
+          body:JSON.stringify({bootstrap_code:code})
+        });
+        let result = {};
+        try { result = await response.json(); } catch (_) {}
+        if (!response.ok || !result.success) {
+          const serverMessage = result.error || "راه‌اندازی انجام نشد.";
+          throw new Error(serverMessage);
+        }
+        $("createdUsername").textContent = result.username || "admin";
+        $("createdPassword").textContent = result.password || "";
+        $("username").value = result.username || "admin";
+        $("password").value = result.password || "";
+        setVisible("credentials",true);
+        $("bootstrapCode").value = "";
+        notice("bootstrapMsg","حساب مدیر ساخته شد. رمز را ذخیره کن؛ سپس با همین اطلاعات وارد شو.","success");
+        toast("حساب مدیر با موفقیت ایجاد شد.","success");
+      } catch (error) {
+        notice("bootstrapMsg",error.message || "خطا در ایجاد حساب مدیر.","error");
+      } finally {
+        busy("bootstrapBtn",false,"ایجاد حساب مدیر");
+      }
+    });
+
+    $("copyCredentials").addEventListener("click",() => {
+      copyText("نام کاربری: " + $("createdUsername").textContent + "\nرمز عبور: " + $("createdPassword").textContent);
+    });
+    $("continueLogin").addEventListener("click",() => {
+      $("password").focus();
+      $("loginForm").requestSubmit();
+    });
+
+    $("logoutBtn").addEventListener("click",async() => {
+      await db.auth.signOut();
+      currentUser = null;
+      setVisible("appShell",false);
+      setVisible("loginView",true);
+      $("password").value = "";
+      toast("با موفقیت از حساب خارج شدی.");
+    });
+
+    document.querySelectorAll(".nav-link").forEach(button => button.addEventListener("click",() => showPage(button.dataset.page)));
+    document.querySelectorAll("[data-goto]").forEach(button => button.addEventListener("click",() => showPage(button.dataset.goto)));
+    $("mobileMenu").addEventListener("click",() => {
+      $("sidebar").classList.add("open");
+      $("mobileOverlay").classList.add("show");
+    });
+    $("mobileOverlay").addEventListener("click",() => {
+      $("sidebar").classList.remove("open");
+      $("mobileOverlay").classList.remove("show");
+    });
+    $("refreshBtn").addEventListener("click",refreshAll);
+
+    $("firstName").addEventListener("input",updateCreatorPreview);
+    $("lastName").addEventListener("input",updateCreatorPreview);
+
+    $("creatorForm").addEventListener("submit",async event => {
+      event.preventDefault();
+      clearNotice("creatorMsg");
+      const first = $("firstName").value.trim();
+      const last = $("lastName").value.trim();
+      if (!first || !last) return notice("creatorMsg","نام و نام خانوادگی را کامل وارد کن.","error");
+      busy("saveCreatorBtn",true,"در حال ذخیره...");
+      try {
+        const { error } = await db.from("th_app_settings").update({
+          creator_first_name:first,
+          creator_last_name:last,
+          updated_at:new Date().toISOString(),
+          updated_by:currentUser.id
+        }).eq("id",1);
+        if (error) throw error;
+        creatorName = first + " " + last;
+        const audit = await db.from("th_app_audit_logs").insert({
+          admin_user_id:currentUser.id,
+          action:"creator_updated",
+          details:{first_name:first,last_name:last}
+        });
+        if (audit.error) console.warn("audit log insert failed",audit.error);
+        updateOverview();
+        updateCreatorPreview();
+        notice("creatorMsg","اطلاعات سازنده با موفقیت ذخیره شد.","success");
+        toast("اطلاعات سازنده ذخیره شد.","success");
+      } catch (error) {
+        notice("creatorMsg","ذخیره اطلاعات ناموفق بود: " + (error.message || "خطای نامشخص"),"error");
+      } finally {
+        busy("saveCreatorBtn",false,"ذخیره اطلاعات سازنده");
+      }
+    });
+
+    $("apkFile").addEventListener("change",() => {
+      const file = $("apkFile").files[0];
+      if (!file) { setVisible("fileMeta",false); return; }
+      $("fileMeta").textContent = file.name + " · " + (file.size / (1024*1024)).toFixed(2) + " MB";
+      setVisible("fileMeta",true);
+    });
+
+    $("publishForm").addEventListener("submit",async event => {
+      event.preventDefault();
+      clearNotice("publishMsg");
+      const versionName = $("versionName").value.trim();
+      const versionCode = Number($("versionCode").value);
+      const policy = $("updatePolicy").value;
+      const notes = $("releaseNotes").value.trim();
+      const file = $("apkFile").files[0];
+
+      if (!versionName || !Number.isInteger(versionCode) || versionCode < 1 || !file) {
+        return notice("publishMsg","نام نسخه، کد نسخه و فایل APK را کامل وارد کن.","error");
+      }
+      if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.test(versionName)) {
+        return notice("publishMsg","نام نسخه باید با حروف یا عدد انگلیسی باشد؛ مانند 1.2.0.","error");
+      }
+      if (!file.name.toLowerCase().endsWith(".apk") || file.size < 1024 || file.size > MAX_APK_SIZE) {
+        return notice("publishMsg","فایل باید APK معتبر و حداکثر ۱۵۰ مگابایت باشد.","error");
+      }
+      const latest = releases.length ? Math.max(...releases.map(r => Number(r.version_code))) : 0;
+      if (versionCode <= latest) {
+        return notice("publishMsg","کد نسخه باید از آخرین کد ثبت‌شده (" + faNumber(latest) + ") بیشتر باشد.","error");
+      }
+      try {
+        const header = new Uint8Array(await file.slice(0,4).arrayBuffer());
+        if (header[0] !== 0x50 || header[1] !== 0x4b) {
+          return notice("publishMsg","محتوای فایل شبیه APK معتبر نیست. فایل اصلی APK را انتخاب کن.","error");
+        }
+      } catch (_) {
+        return notice("publishMsg","خواندن فایل انتخاب‌شده ناموفق بود.","error");
+      }
+
+      busy("publishBtn",true,"در حال بارگذاری فایل...");
+      let objectPath = "";
+      try {
+        const safeName = "TelefonHooshmand-" + versionName.replace(/[^0-9A-Za-z._-]/g,"_") + ".apk";
+        objectPath = "releases/" + versionCode + "/" + safeName;
+        const { error: uploadError } = await db.storage.from(BUCKET).upload(objectPath,file,{
+          contentType:"application/vnd.android.package-archive",
+          cacheControl:"3600",
+          upsert:false
+        });
+        if (uploadError) throw uploadError;
+
+        busy("publishBtn",true,"در حال ثبت انتشار...");
+        const { data: releaseId, error: publishError } = await db.rpc("th_publish_release",{
+          p_version_name:versionName,
+          p_version_code:versionCode,
+          p_release_notes:notes,
+          p_update_policy:policy,
+          p_apk_object_path:objectPath,
+          p_min_supported_version_code:1
+        });
+        if (publishError) throw publishError;
+        if (!releaseId) throw new Error("شناسه نسخه جدید از پایگاه داده دریافت نشد.");
+
+        notice("publishMsg","نسخه " + versionName + " با موفقیت منتشر شد.","success");
+        toast("نسخه جدید منتشر شد.","success");
+        $("versionName").value = "";
+        $("versionCode").value = "";
+        $("releaseNotes").value = "";
+        $("apkFile").value = "";
+        setVisible("fileMeta",false);
+        await loadReleases();
+        await loadActivity();
+        showPage("releases");
+      } catch (error) {
+        if (objectPath) {
+          const cleanup = await db.storage.from(BUCKET).remove([objectPath]);
+          if (cleanup.error) console.warn("orphaned APK cleanup failed",cleanup.error);
+        }
+        notice("publishMsg","انتشار ناموفق بود: " + (error.message || "خطای نامشخص"),"error");
+      } finally {
+        busy("publishBtn",false,"بارگذاری و انتشار نسخه");
+      }
+    });
+
+    $("releaseTable").addEventListener("click",async event => {
+      const button = event.target.closest("[data-unpublish]");
+      if (!button) return;
+      const id = button.dataset.unpublish;
+      if (!window.confirm("این نسخه از حالت فعال خارج شود؟ کاربران دیگر این نسخه را به‌عنوان بروزرسانی جدید دریافت نمی‌کنند.")) return;
+      button.disabled = true;
+      try {
+        const { error } = await db.from("th_app_releases").update({is_published:false}).eq("id",id);
+        if (error) throw error;
+        const audit = await db.from("th_app_audit_logs").insert({
+          admin_user_id:currentUser.id,
+          action:"release_unpublished",
+          details:{release_id:id}
+        });
+        if (audit.error) console.warn("audit log insert failed",audit.error);
+        await loadReleases();
+        await loadActivity();
+        toast("نسخه غیرفعال شد.","success");
+      } catch (error) {
+        button.disabled = false;
+        toast("غیرفعال‌سازی ناموفق بود: " + (error.message || "خطا"),"error");
+      }
+    });
+
+    checkSession();
+  </script>
 </body>
 </html>
