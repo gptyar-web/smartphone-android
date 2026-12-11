@@ -120,9 +120,9 @@ jobs:
           if [ -f "$RELEASE_APK" ]; then
             "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RELEASE_APK" | tee /tmp/release-badging.txt
             grep -q "package: name='com.telefonhooshmand.app'" /tmp/release-badging.txt
-            grep -q "versionCode='2' versionName='1.1.0'" /tmp/release-badging.txt
+            grep -q "versionCode='3' versionName='1.2.0'" /tmp/release-badging.txt
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$RELEASE_APK"
-            cp "$RELEASE_APK" dist/TelefonHooshmand-v1.1.0.apk
+            cp "$RELEASE_APK" dist/TelefonHooshmand-v1.2.0.apk
           else
             echo "Release signing secrets are not configured; only the debug APK was produced."
           fi
@@ -130,16 +130,16 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TelefonHooshmand-v1.1.0-build
+          name: TelefonHooshmand-v1.2.0-build
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish signed APK to Telefon Hooshmand update system
-        if: ${{ hashFiles('dist/TelefonHooshmand-v1.1.0.apk') != '' }}
+        if: ${{ hashFiles('dist/TelefonHooshmand-v1.2.0.apk') != '' }}
         run: |
           set -euo pipefail
-          APK="dist/TelefonHooshmand-v1.1.0.apk"
+          APK="dist/TelefonHooshmand-v1.2.0.apk"
           test -s "$APK"
 
           OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=telefon-hooshmand-release-upload"
