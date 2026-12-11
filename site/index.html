@@ -186,7 +186,21 @@
     .activity-time{font-size:10px;color:var(--muted-2);white-space:nowrap}
     .footer-note{text-align:center;color:#566273;font-size:10px;margin-top:36px}
     .mobile-overlay{display:none}
+    .support-grid{display:grid;grid-template-columns:minmax(250px,.72fr) minmax(0,1.28fr);gap:18px;align-items:start}
+    .support-ticket{width:100%;display:block;text-align:right;padding:14px 15px;border:1px solid var(--line);border-radius:13px;background:#101620;color:var(--text);margin:7px 0;cursor:pointer;transition:border-color .15s,background .15s}
+    .support-ticket:hover,.support-ticket.active{border-color:#a83a49;background:#24171e}
+    .support-ticket strong{display:block;font-size:12px;margin-bottom:6px}
+    .support-ticket span{display:block;font-size:10px;color:var(--muted)}
+    .support-messages{display:flex;flex-direction:column;gap:10px;max-height:520px;overflow:auto;padding:5px 2px 15px}
+    .support-message{max-width:92%;padding:13px 15px;border:1px solid var(--line);border-radius:14px;background:#111923;color:var(--text);font-size:12px;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere}
+    .support-message.admin{align-self:flex-start;border-color:#66303a;background:#25171f}
+    .support-message.user{align-self:flex-end;background:#151e29}
+    .support-message small{display:block;color:var(--muted);font-size:9px;margin-bottom:5px}
+    .mfa-qr{display:block;max-width:190px;width:100%;background:#fff;border-radius:12px;padding:8px;margin:12px auto}
+    .inline-check{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
+    .inline-check input{accent-color:var(--red);width:18px;height:18px}
 
+    @media(max-width:780px){.support-grid{grid-template-columns:1fr}}
     @media(max-width:1100px){
       .main-area{padding:0 24px 40px}
       .overview-grid,.settings-grid{grid-template-columns:1fr}
@@ -244,7 +258,7 @@
           <div class="feature-line"><span class="feature-icon">◈</span> کنترل بروزرسانی اختیاری و اجباری</div>
           <div class="feature-line"><span class="feature-icon">⌁</span> اتصال امن به پایگاه داده</div>
         </div>
-        <div class="login-aside-foot">محیط مدیریت اختصاصی · نسخه پنل 2.0</div>
+        <div class="login-aside-foot">محیط مدیریت اختصاصی · نسخه پنل 2.1.3</div>
       </aside>
 
       <div class="login-form-wrap">
@@ -267,6 +281,13 @@
           <button id="loginBtn" class="btn" type="submit" style="width:100%;margin-top:4px">ورود به پنل <span>←</span></button>
           <div id="loginMsg" class="notice hidden" role="status"></div>
         </form>
+        <section id="mfaLoginBox" class="bootstrap-box hidden" aria-live="polite">
+          <strong>تأیید هویت دومرحله‌ای</strong>
+          <p class="small muted" style="line-height:1.9">کد شش‌رقمی برنامه احراز هویت یا کد ارسال‌شده را وارد کن تا ورود امن تکمیل شود.</p>
+          <div class="field"><label for="mfaLoginCode">کد تأیید</label><input id="mfaLoginCode" class="control" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="کد یک‌بارمصرف"></div>
+          <div id="mfaLoginMsg" class="notice hidden"></div>
+          <div class="credentials-actions"><button id="mfaLoginVerifyBtn" class="btn" type="button">تأیید و ورود</button><button id="mfaLoginCancelBtn" class="btn secondary" type="button">انصراف</button></div>
+        </section>
 
         <details class="bootstrap-box" id="bootstrapBox">
           <summary>راه‌اندازی نخستین حساب مدیر</summary>
@@ -308,8 +329,13 @@
         <button class="nav-link" data-page="releases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg> نسخه‌های منتشرشده</button>
         <button class="nav-link" data-page="publish" data-publisher-only="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg> انتشار نسخه جدید</button>
         <div class="nav-caption" style="margin-top:18px">تنظیمات و گزارش‌ها</div>
-        <button class="nav-link" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg> اطلاعات سازنده</button>
-        <button class="nav-link" data-page="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h3l2-7 4 14 2-7h5"/></svg> گزارش فعالیت‌ها</button>
+        <button class="nav-link" data-page="settings" data-owner-only="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg> اطلاعات سازنده و تنظیمات</button>
+        <button class="nav-link" data-page="shortcuts" data-owner-only="true">⌘ کدهای شماره‌گیر</button>
+        <button class="nav-link" data-page="announcements" data-publisher-only="true">▣ مرکز اطلاعیه‌ها</button>
+        <button class="nav-link" data-page="support">✉ پشتیبانی کاربران</button>
+        <button class="nav-link" data-page="analytics">▥ آمار و گزارش‌ها</button>
+        <button class="nav-link" data-page="admins" data-owner-only="true">♙ مدیران و امنیت</button>
+        <button class="nav-link" data-page="activity">⌁ گزارش فعالیت‌ها</button>
       </nav>
 
       <div class="sidebar-bottom">
@@ -357,6 +383,9 @@
             <div id="statStatus" class="stat-value" style="font-size:20px">—</div>
             <div id="statStatusFoot" class="stat-foot">وضعیت آخرین انتشار</div>
           </article>
+          <article class="stat-card"><div class="stat-top"><span>نصب‌های ثبت‌شده</span><span class="stat-icon">↓</span></div><div id="statInstalls" class="stat-value">—</div><div class="stat-foot">شناسه‌های نصب ناشناس</div></article>
+          <article class="stat-card"><div class="stat-top"><span>رویدادهای بروزرسانی</span><span class="stat-icon">↻</span></div><div id="statUpdates" class="stat-value">—</div><div class="stat-foot">دانلود و نصب ثبت‌شده</div></article>
+          <article class="stat-card"><div class="stat-top"><span>درخواست‌های پشتیبانی</span><span class="stat-icon">✉</span></div><div id="statSupport" class="stat-value">—</div><div class="stat-foot">پیام‌های ثبت‌شده کاربران</div></article>
         </div>
 
         <div class="hero-card">
@@ -401,19 +430,25 @@
           <div class="section-title"><div><h2>مشخصات انتشار</h2><p>اطلاعات نسخه باید با مشخصات APK ساخته‌شده مطابقت داشته باشد.</p></div></div>
           <form id="publishForm" class="form-stack">
             <div class="form-grid">
-              <div class="field"><label for="versionName">نام نسخه</label><input id="versionName" class="control" placeholder="برای مثال 1.2.0" maxlength="40" required><span class="help">نسخه‌ای که در برنامه و پنل نمایش داده می‌شود.</span></div>
-              <div class="field"><label for="versionCode">کد نسخه</label><input id="versionCode" class="control" type="number" min="1" step="1" placeholder="برای مثال 3" required><span class="help">باید از کد آخرین نسخه ثبت‌شده بیشتر باشد.</span></div>
+              <div class="field"><label for="versionName">نام نسخه</label><input id="versionName" class="control" placeholder="برای مثال 2.1.3" maxlength="40" required><span class="help">نسخه‌ای که در برنامه و پنل نمایش داده می‌شود.</span></div>
+              <div class="field"><label for="versionCode">کد نسخه</label><input id="versionCode" class="control" type="number" min="1" step="1" placeholder="برای مثال 213" required><span class="help">باید از کد آخرین نسخه ثبت‌شده بیشتر باشد.</span></div>
             </div>
             <div class="form-grid">
               <div class="field"><label for="updatePolicy">سیاست بروزرسانی</label><select id="updatePolicy" class="control"><option value="optional">اختیاری — کاربر می‌تواند بعداً نصب کند</option><option value="mandatory">اجباری — کاربر باید بروزرسانی کند</option></select></div>
               <div class="field"><label for="apkFile">فایل نصب اندروید (APK)</label><input id="apkFile" class="control" type="file" accept=".apk,application/vnd.android.package-archive" required><span id="fileMeta" class="file-meta hidden"></span></div>
             </div>
+            <div class="form-grid">
+              <div class="field"><label for="minSupportedVersion">حداقل کد نسخه پشتیبانی‌شده</label><input id="minSupportedVersion" class="control" type="number" min="1" step="1" value="1"><span class="help">نسخه‌های پایین‌تر از این کد، بروزرسانی را اجباری دریافت می‌کنند.</span></div>
+              <div class="field"><label for="releaseChannel">کانال انتشار</label><select id="releaseChannel" class="control"><option value="stable">Stable — پایدار</option><option value="beta">Beta — آزمایشی</option></select></div>
+            </div>
+            <div class="field"><label for="rolloutPercent">درصد انتشار مرحله‌ای</label><input id="rolloutPercent" class="control" type="number" min="0" max="100" step="1" value="100"><span class="help">برای انتشار تدریجی، درصدی از نصب‌ها نسخه را دریافت می‌کنند.</span></div>
             <div class="field"><label for="releaseNotes">تغییرات این نسخه</label><textarea id="releaseNotes" class="control" placeholder="ویژگی‌های جدید، اصلاح خطاها و تغییرات این نسخه را بنویس..." maxlength="5000"></textarea><span class="help">این توضیحات در پنل تاریخچه نسخه‌ها ثبت می‌شود و در پیام بروزرسانی برنامه نمایش داده خواهد شد.</span></div>
             <div class="upload-hint"><strong>نکته مهم:</strong> برای نصب بروزرسانی روی نسخه قبلی، APK باید با همان کلید امضای ثابت برنامه ساخته شده باشد. فایل‌های APK تا سقف ۱۵۰ مگابایت پذیرفته می‌شوند.</div>
             <div id="publishMsg" class="notice hidden"></div>
-            <div class="form-footer"><p>با انتخاب «انتشار نسخه»، نسخه جدید فعال می‌شود و نسخه قبلی به آرشیو منتقل خواهد شد.</p><button id="publishBtn" class="btn" type="submit">بارگذاری و انتشار نسخه <span>←</span></button></div>
+            <div class="form-footer"><p>با انتخاب «انتشار نسخه»، نسخه جدید فعال می‌شود و نسخه قبلی به آرشیو منتقل خواهد شد.</p><div class="table-actions"><button id="saveDraftBtn" class="btn secondary" type="button">ذخیره پیش‌نویس</button><button id="publishBtn" class="btn" type="submit">بارگذاری و انتشار نسخه <span>←</span></button></div></div>
           </form>
         </section>
+        <section class="panel-card" style="margin-top:18px"><div class="section-title"><div><h2>پیش‌نویس‌های انتشار</h2><p>نسخه‌هایی که هنوز APK آن‌ها منتشر نشده است.</p></div></div><div id="draftList"><div class="empty-state">در حال دریافت پیش‌نویس‌ها...</div></div></section>
       </section>
 
       <section id="page-settings" class="page-view">
@@ -436,10 +471,20 @@
             <div class="notice">نام و نام خانوادگی ذخیره‌شده در این بخش، از پایگاه داده خوانده می‌شود و در صفحه «درباره برنامه» در تلفن هوشمند نمایش داده خواهد شد.</div>
             <div class="divider"></div>
             <div class="quick-row"><span class="quick-label">نام برنامه</span><span class="quick-value">تلفن هوشمند</span></div>
-            <div class="quick-row"><span class="quick-label">نسخه فعلی سورس</span><span class="quick-value">1.1.0</span></div>
+            <div class="quick-row"><span class="quick-label">نسخه فعلی سورس</span><span class="quick-value">2.1.3</span></div>
             <div class="quick-row"><span class="quick-label">شناسه برنامه</span><span class="quick-value" dir="ltr">com.telefonhooshmand.app</span></div>
           </section>
         </div>
+        <section class="panel-card" style="margin-top:18px">
+          <div class="section-title"><div><h2>تنظیمات عمومی برنامه</h2><p>توضیحات، راه ارتباطی و وضعیت سرویس‌های داخل برنامه.</p></div><span class="pill warning">مدیر اصلی</span></div>
+          <form id="appSettingsForm" class="form-stack">
+            <div class="field"><label for="appDescription">توضیحات برنامه</label><input id="appDescription" class="control" maxlength="240" placeholder="توضیح کوتاه برنامه"></div>
+            <div class="field"><label for="supportEmail">ایمیل پشتیبانی</label><input id="supportEmail" class="control" type="email" maxlength="254" placeholder="support@example.com"></div>
+            <div class="form-grid"><label class="inline-check"><input id="supportEnabled" type="checkbox" checked> فعال بودن مرکز پشتیبانی</label><label class="inline-check"><input id="maintenanceMode" type="checkbox"> فعال‌سازی حالت تعمیرات</label></div>
+            <div class="field"><label for="maintenanceMessage">پیام حالت تعمیرات</label><textarea id="maintenanceMessage" class="control" maxlength="1000" placeholder="پیام قابل نمایش به کاربران"></textarea></div>
+            <div id="appSettingsMsg" class="notice hidden"></div><button id="saveAppSettingsBtn" class="btn" type="submit">ذخیره تنظیمات عمومی</button>
+          </form>
+        </section>
       </section>
 
       <section id="page-activity" class="page-view">
@@ -450,7 +495,92 @@
         </section>
       </section>
 
-      <div class="footer-note">تلفن هوشمند · مرکز مدیریت نسخه‌ها · نسخه پنل 2.0</div>
+            <section id="page-shortcuts" class="page-view">
+        <div class="page-heading"><div><h1>کدهای شماره‌گیر</h1><p>مدیریت کدهایی که با واردکردن آن‌ها برنامه مقصد اجرا می‌شود.</p></div></div>
+        <div class="settings-grid">
+          <section class="panel-card form-card">
+            <div class="section-title"><div><h2>ثبت یا ویرایش کد</h2><p>فقط بسته‌های مجاز برنامه‌های تعریف‌شده پذیرفته می‌شوند.</p></div></div>
+            <form id="shortcutForm" class="form-stack">
+              <input id="shortcutId" type="hidden">
+              <div class="form-grid"><div class="field"><label for="shortcutCode">کد شماره‌گیر</label><input id="shortcutCode" class="control" maxlength="12" inputmode="numeric" placeholder="مثلاً 110" required></div><div class="field"><label for="shortcutSortOrder">ترتیب نمایش</label><input id="shortcutSortOrder" class="control" type="number" min="0" step="1" value="10"></div></div>
+              <div class="field"><label for="shortcutPackage">برنامه مقصد</label><select id="shortcutPackage" class="control"><option value="com.gptyar.application">GPTYAR</option><option value="com.activision.callofduty.shooter">Call of Duty: Mobile</option><option value="com.garena.game.codm">Call of Duty: Mobile (Garena)</option></select></div>
+              <div class="field"><label for="shortcutName">نام نمایشی</label><input id="shortcutName" class="control" maxlength="80" placeholder="نام برنامه" required></div>
+              <div id="shortcutMsg" class="notice hidden"></div>
+              <div class="table-actions"><button id="saveShortcutBtn" class="btn" type="submit">ثبت کد</button><button id="cancelShortcutEditBtn" class="btn secondary hidden" type="button">لغو ویرایش</button></div>
+            </form>
+          </section>
+          <section class="panel-card"><div class="section-title"><div><h2>کدهای ثبت‌شده</h2><p>کدهای غیرفعال در برنامه اجرا نمی‌شوند.</p></div></div><div id="shortcutTable"></div></section>
+        </div>
+      </section>
+
+      <section id="page-announcements" class="page-view">
+        <div class="page-heading"><div><h1>مرکز اطلاعیه‌ها</h1><p>پیام‌های رسمی را برای همه کاربران یا کانال و نسخه مشخص منتشر کن.</p></div></div>
+        <div class="settings-grid">
+          <section class="panel-card form-card">
+            <div class="section-title"><div><h2>انتشار اطلاعیه</h2><p>اطلاعیه در برنامه و فهرست اطلاعیه‌های کاربران نمایش داده می‌شود.</p></div></div>
+            <form id="announcementForm" class="form-stack">
+              <div class="field"><label for="announcementTitle">عنوان</label><input id="announcementTitle" class="control" maxlength="120" required></div>
+              <div class="field"><label for="announcementBody">متن اطلاعیه</label><textarea id="announcementBody" class="control" maxlength="4000" required></textarea></div>
+              <div class="field"><label for="announcementChannel">مخاطبان</label><select id="announcementChannel" class="control"><option value="all">همه کاربران</option><option value="stable">فقط Stable</option><option value="beta">فقط Beta</option></select></div>
+              <div class="form-grid"><div class="field"><label for="announcementMin">حداقل کد نسخه</label><input id="announcementMin" class="control" type="number" min="1" value="1"></div><div class="field"><label for="announcementMax">حداکثر کد نسخه (اختیاری)</label><input id="announcementMax" class="control" type="number" min="0" value="0"></div></div>
+              <div id="announcementMsg" class="notice hidden"></div><button id="saveAnnouncementBtn" class="btn" type="submit">انتشار اطلاعیه</button>
+            </form>
+          </section>
+          <section class="panel-card"><div class="section-title"><div><h2>اطلاعیه‌های ثبت‌شده</h2><p>امکان لغو انتشار و انتشار دوباره.</p></div></div><div id="announcementList"></div></section>
+        </div>
+      </section>
+
+      <section id="page-support" class="page-view">
+        <div class="page-heading"><div><h1>پشتیبانی کاربران</h1><p>پیام‌های کاربران را مشاهده کن، پاسخ بده و وضعیت هر درخواست را مدیریت کن.</p></div><span id="supportCount" class="pill info">۰ درخواست</span></div>
+        <div class="support-grid">
+          <section class="panel-card"><div class="section-title"><div><h2>فهرست درخواست‌ها</h2><p>مرتب‌شده بر اساس آخرین پیام</p></div><button id="refreshSupportBtn" class="btn secondary small-btn" type="button">بروزرسانی</button></div><div id="supportList"><div class="empty-state">در حال دریافت درخواست‌ها...</div></div></section>
+          <section class="panel-card">
+            <div class="section-title"><div><h2 id="supportThreadTitle">یک درخواست را انتخاب کن</h2><p id="supportThreadMeta">گفت‌وگو و پاسخ‌ها در این بخش نمایش داده می‌شوند.</p></div></div>
+            <div id="supportMessages" class="support-messages"><div class="empty-state">هنوز گفت‌وگویی انتخاب نشده است.</div></div>
+            <form id="supportReplyForm" class="form-stack hidden">
+              <div class="field"><label for="supportStatus">وضعیت درخواست</label><select id="supportStatus" class="control"><option value="open">در انتظار پاسخ</option><option value="in_progress">در حال بررسی</option><option value="answered">پاسخ داده‌شده</option><option value="closed">بسته‌شده</option></select></div>
+              <div class="field"><label for="supportReply">پاسخ مدیر</label><textarea id="supportReply" class="control" maxlength="4000" placeholder="پاسخ خود را بنویس..."></textarea></div>
+              <button class="btn" type="submit">ارسال پاسخ / ذخیره وضعیت</button>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <section id="page-analytics" class="page-view">
+        <div class="page-heading"><div><h1>آمار و گزارش‌ها</h1><p>آمار ناشناس نصب‌ها، نسخه‌ها، بروزرسانی‌ها و خطاهای فنی.</p></div><button id="exportAnalyticsBtn" class="btn secondary" type="button">خروجی CSV نصب‌ها</button></div>
+        <div class="stats-grid">
+          <article class="stat-card"><div class="stat-top"><span>کل نصب‌ها</span><span class="stat-icon">↓</span></div><div id="analyticsInstalls" class="stat-value">—</div><div class="stat-foot">شناسه نصب یکتا</div></article>
+          <article class="stat-card"><div class="stat-top"><span>فعال در ۳۰ روز</span><span class="stat-icon">◉</span></div><div id="analyticsActive" class="stat-value">—</div><div class="stat-foot">نصب‌های دارای فعالیت اخیر</div></article>
+          <article class="stat-card"><div class="stat-top"><span>رویدادهای بروزرسانی</span><span class="stat-icon">↻</span></div><div id="analyticsUpdates" class="stat-value">—</div><div class="stat-foot">دانلود و نصب</div></article>
+          <article class="stat-card"><div class="stat-top"><span>گزارش خطاها</span><span class="stat-icon">!</span></div><div id="analyticsErrors" class="stat-value">—</div><div class="stat-foot">تشخیص‌های فنی ناشناس</div></article>
+        </div>
+        <div class="overview-grid"><section class="panel-card"><div class="section-title"><div><h2>توزیع نسخه‌های نصب‌شده</h2><p>تعداد نصب بر اساس نسخه برنامه</p></div></div><div id="versionDistribution"></div></section><section class="panel-card"><div class="section-title"><div><h2>آخرین گزارش‌های فنی</h2><p>بدون شماره تلفن، مخاطب یا محتوای تماس</p></div></div><div id="diagnosticsList"></div></section></div>
+      </section>
+
+      <section id="page-admins" class="page-view">
+        <div class="page-heading"><div><h1>مدیران و امنیت</h1><p>مدیریت نقش‌ها، حساب‌های مدیریتی و احراز هویت دومرحله‌ای.</p></div></div>
+        <div class="settings-grid">
+          <section class="panel-card form-card"><div class="section-title"><div><h2>ایجاد حساب مدیر</h2><p>رمز عبور قوی با حداقل ۱۴ نویسه انتخاب کن.</p></div></div>
+            <form id="adminForm" class="form-stack">
+              <div class="field"><label for="adminUsername">نام کاربری</label><input id="adminUsername" class="control" maxlength="40" required></div>
+              <div class="field"><label for="adminEmail">ایمیل ورود</label><input id="adminEmail" class="control" type="email" maxlength="254" required></div>
+              <div class="field"><label for="adminPassword">رمز عبور موقت</label><input id="adminPassword" class="control" type="password" minlength="14" autocomplete="new-password" required></div>
+              <div class="field"><label for="adminRole">نقش</label><select id="adminRole" class="control"><option value="publisher">مدیر انتشار</option><option value="viewer">ناظر فقط‌خواندنی</option></select></div>
+              <div id="adminMsg" class="notice hidden"></div><button id="createAdminBtn" class="btn" type="submit">ایجاد مدیر</button>
+            </form>
+          </section>
+          <section class="panel-card"><div class="section-title"><div><h2>حساب‌های مدیریتی</h2><p>نقش هر مدیر را تغییر بده یا دسترسی او را لغو کن.</p></div></div><div id="adminsList"></div></section>
+        </div>
+        <section class="panel-card" style="margin-top:18px">
+          <div class="section-title"><div><h2>امنیت حساب فعلی</h2><p>برای فعال‌کردن الزام MFA، ابتدا عامل TOTP را ثبت و تأیید کن.</p></div><span class="pill warning">امنیت</span></div>
+          <p id="mfaStatus" class="notice">در حال بررسی وضعیت احراز هویت دومرحله‌ای...</p>
+          <form id="mfaRequiredForm" class="form-stack"><label class="inline-check"><input id="mfaRequired" type="checkbox"> الزام تأیید دومرحله‌ای هنگام هر ورود به پنل</label><div id="mfaRequiredMsg" class="notice hidden"></div><button id="saveMfaRequiredBtn" class="btn secondary" type="submit">ذخیره الزام MFA</button></form>
+          <div class="table-actions" style="margin-top:14px"><button id="mfaEnrollBtn" class="btn" type="button">راه‌اندازی برنامه احراز هویت</button><button id="mfaDisableBtn" class="btn danger" type="button">حذف عامل‌های MFA</button></div>
+          <div id="mfaSetup" class="hidden"><img id="mfaQr" class="mfa-qr" alt="QR code for authenticator app"><div id="mfaSecret" class="notice"></div><div class="field"><label for="mfaCode">کد شش‌رقمی برنامه احراز هویت</label><input id="mfaCode" class="control" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div><button id="mfaVerifyBtn" class="btn" type="button">تأیید و فعال‌سازی MFA</button></div>
+        </section>
+      </section>
+
+      <div class="footer-note">تلفن هوشمند · مرکز مدیریت نسخه‌ها · نسخه پنل 2.1.3</div>
     </main>
   </div>
 
@@ -490,6 +620,10 @@
     let currentPage = "overview";
     let selectedSupportTicket = null;
     let supportTickets = [];
+    let supportPollTimer = null;
+    let currentMfaRequired = false;
+    let pendingLoginFactorId = null;
+    let pendingLoginChallengeId = null;
 
     function setVisible(id, visible) { $(id).classList.toggle("hidden", !visible); }
     function escapeHtml(value) {
@@ -582,8 +716,13 @@
       if (page === "releases") renderReleases();
       if (page === "shortcuts") loadShortcuts();
       if (page === "announcements") loadAnnouncementsAdmin();
-      if (page === "support") loadSupportTickets();
+      if (supportPollTimer) { clearInterval(supportPollTimer); supportPollTimer = null; }
+      if (page === "support") {
+        loadSupportTickets();
+        supportPollTimer = window.setInterval(() => { if (currentPage === "support") loadSupportTickets(); }, 18000);
+      }
       if (page === "analytics") loadAnalytics();
+      if (page === "publish") loadReleaseDrafts();
       if (page === "admins") { loadAdminUsers(); loadMfaStatus(); }
       if (page === "settings") loadCreator();
     }
@@ -640,7 +779,7 @@
     }
     async function loadCreator() {
       const { data, error } = await db.from("th_app_settings")
-        .select("creator_first_name,creator_last_name,app_description,support_email,maintenance_mode,maintenance_message")
+        .select("creator_first_name,creator_last_name,app_description,support_email,maintenance_mode,maintenance_message,support_enabled")
         .eq("id",1).maybeSingle();
       if (error) throw error;
       const first = data?.creator_first_name || "";
@@ -653,6 +792,7 @@
       if ($("supportEmail")) $("supportEmail").value = data?.support_email || "";
       if ($("maintenanceMode")) $("maintenanceMode").checked = !!data?.maintenance_mode;
       if ($("maintenanceMessage")) $("maintenanceMessage").value = data?.maintenance_message || "";
+      if ($("supportEnabled")) $("supportEnabled").checked = data?.support_enabled !== false;
     }
     async function loadReleases() {
       const { data, error } = await db.from("th_app_releases")
@@ -681,7 +821,13 @@
         initial_admin_created:"ایجاد حساب مدیر",
         creator_updated:"بروزرسانی اطلاعات سازنده",
         release_published:"انتشار نسخه جدید",
-        release_unpublished:"غیرفعال‌سازی نسخه"
+        release_unpublished:"غیرفعال‌سازی نسخه",
+        app_settings_updated:"بروزرسانی تنظیمات عمومی",
+        shortcut_created:"ایجاد کد شماره‌گیر",
+        shortcut_updated:"ویرایش کد شماره‌گیر",
+        announcement_created:"انتشار اطلاعیه",
+        support_reply_sent:"ارسال پاسخ پشتیبانی",
+        admin_mfa_requirement_updated:"تغییر الزام احراز هویت دومرحله‌ای"
       };
       $("activityList").innerHTML = logs.map(log => {
         const detail = log.details || {};
@@ -707,6 +853,21 @@
         toast("دریافت اطلاعات ناموفق بود: " + (error.message || "خطای ارتباط"), "error");
       }
     }
+    async function beginMfaChallenge(){
+      if(!currentMfaRequired)return true;
+      const {data:aal,error:aalError}=await db.auth.mfa.getAuthenticatorAssuranceLevel();
+      if(aalError)throw aalError;
+      if(aal.currentLevel==="aal2")return true;
+      const {data:factors,error:factorError}=await db.auth.mfa.listFactors();
+      if(factorError)throw factorError;
+      const verified=[...(factors?.totp||[]),...(factors?.phone||[])].find(f=>f.status==="verified");
+      $("loginForm").classList.add("hidden");setVisible("bootstrapBox",false);setVisible("mfaLoginBox",true);
+      if(!verified){notice("mfaLoginMsg","برای این حساب الزام MFA فعال است، اما عامل تأییدشده‌ای پیدا نشد. مدیر اصلی باید عامل امنیتی را بازیابی کند.","error");return false;}
+      const {data:challenge,error:challengeError}=await db.auth.mfa.challenge({factorId:verified.id});
+      if(challengeError)throw challengeError;
+      pendingLoginFactorId=verified.id;pendingLoginChallengeId=challenge.id;
+      $("mfaLoginCode").focus();return false;
+    }
     async function showDashboard() {
       setVisible("loginView",false);
       setVisible("appShell",true);
@@ -723,13 +884,15 @@
         if (error) throw error;
         if (!data.session) return;
         const { data: adminRow, error: roleError } = await db.from("th_admins")
-          .select("username,role").eq("user_id",data.session.user.id).maybeSingle();
+          .select("username,role,mfa_required").eq("user_id",data.session.user.id).maybeSingle();
         if (roleError || !adminRow) {
           await db.auth.signOut();
           return;
         }
         currentUser = data.session.user;
         currentRole = adminRow.role || "viewer";
+        currentMfaRequired = !!adminRow.mfa_required;
+        if (!(await beginMfaChallenge())) return;
         await showDashboard();
       } catch (error) {
         setConnection(false);
@@ -749,13 +912,15 @@
         const { data, error } = await db.auth.signInWithPassword({ email, password });
         if (error) throw error;
         const { data: adminRow, error: roleError } = await db.from("th_admins")
-          .select("username,role").eq("user_id",data.user.id).maybeSingle();
+          .select("username,role,mfa_required").eq("user_id",data.user.id).maybeSingle();
         if (roleError || !adminRow) {
           await db.auth.signOut();
           throw new Error("این حساب دسترسی مدیریت پنل را ندارد.");
         }
         currentUser = data.user;
         currentRole = adminRow.role || "viewer";
+        currentMfaRequired = !!adminRow.mfa_required;
+        if (!(await beginMfaChallenge())) return;
         await showDashboard();
       } catch (error) {
         const text = error.message && /fetch|network|load failed/i.test(error.message)
@@ -891,7 +1056,7 @@
         return notice("publishMsg","نام نسخه، کد نسخه و فایل APK را کامل وارد کن.","error");
       }
       if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.test(versionName)) {
-        return notice("publishMsg","نام نسخه باید با حروف یا عدد انگلیسی باشد؛ مانند 1.2.0.","error");
+        return notice("publishMsg","نام نسخه باید با حروف یا عدد انگلیسی باشد؛ مانند 2.1.3.","error");
       }
       if (!file.name.toLowerCase().endsWith(".apk") || file.size < 1024 || file.size > MAX_APK_SIZE) {
         return notice("publishMsg","فایل باید APK معتبر و حداکثر ۱۵۰ مگابایت باشد.","error");
@@ -937,6 +1102,7 @@
         });
         if (publishError) throw publishError;
         if (!releaseId) throw new Error("شناسه نسخه جدید از پایگاه داده دریافت نشد.");
+        await db.from("th_app_release_drafts").delete().eq("version_code",versionCode);
 
         notice("publishMsg","نسخه " + versionName + " با موفقیت منتشر شد.","success");
         toast("نسخه جدید منتشر شد.","success");
@@ -946,6 +1112,7 @@
         $("apkFile").value = "";
         setVisible("fileMeta",false);
         await loadReleases();
+        await loadReleaseDrafts();
         await loadActivity();
         showPage("releases");
       } catch (error) {
@@ -993,7 +1160,10 @@
         body:JSON.stringify(payload)
       });
       const result = await response.json().catch(()=>({}));
-      if (!response.ok || !result.success) throw new Error(result.error || "عملیات مدیران انجام نشد.");
+      if (!response.ok || !result.success) {
+        if (result.error === "mfa_required" || result.error === "mfa_verification_required") throw new Error("برای این عملیات باید ابتدا احراز هویت دومرحله‌ای را تکمیل کنی.");
+        throw new Error(result.error || "عملیات مدیران انجام نشد.");
+      }
       return result;
     }
 
@@ -1001,25 +1171,48 @@
       const {data,error}=await db.from("th_app_shortcuts").select("id,code,package_name,display_name,is_active,sort_order").order("sort_order",{ascending:true});
       if(error){$("shortcutTable").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
       const rows=data||[];
-      $("shortcutTable").innerHTML=rows.length?rows.map(x=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(x.code)+' · '+escapeHtml(x.display_name)+'</div><div class="quick-label">'+escapeHtml(x.package_name)+'</div></div><div class="table-actions"><span class="pill '+(x.is_active?'success':'muted-pill')+'">'+(x.is_active?'فعال':'غیرفعال')+'</span><button class="btn secondary small-btn" data-toggle-shortcut="'+x.id+'" data-active="'+x.is_active+'">'+(x.is_active?'غیرفعال‌کردن':'فعال‌کردن')+'</button></div></div>').join(""):'<div class="empty-state">هنوز کدی ثبت نشده است.</div>';
+      $("shortcutTable").innerHTML=rows.length?rows.map(x=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(x.code)+' · '+escapeHtml(x.display_name)+'</div><div class="quick-label">'+escapeHtml(x.package_name)+'</div></div><div class="table-actions"><span class="pill '+(x.is_active?'success':'muted-pill')+'">'+(x.is_active?'فعال':'غیرفعال')+'</span><button class="btn secondary small-btn" data-edit-shortcut="'+x.id+'">ویرایش</button><button class="btn secondary small-btn" data-toggle-shortcut="'+x.id+'" data-active="'+x.is_active+'">'+(x.is_active?'غیرفعال‌کردن':'فعال‌کردن')+'</button></div></div>').join(""):'<div class="empty-state">هنوز کدی ثبت نشده است.</div>';
     }
+    function resetShortcutForm(){
+      $("shortcutForm").reset();$("shortcutId").value="";$("shortcutSortOrder").value="10";
+      $("saveShortcutBtn").textContent="ثبت کد";$("cancelShortcutEditBtn").classList.add("hidden");
+      clearNotice("shortcutMsg");
+    }
+    $("cancelShortcutEditBtn").addEventListener("click",resetShortcutForm);
     $("shortcutForm").addEventListener("submit",async e=>{
       e.preventDefault();clearNotice("shortcutMsg");
-      const code=$("shortcutCode").value.trim(),pkg=$("shortcutPackage").value,name=$("shortcutName").value.trim();
-      if(!/^[0-9*#]{1,12}$/.test(code)||!name)return notice("shortcutMsg","کد یا نام برنامه معتبر نیست.","error");
-      busy("saveShortcutBtn",true,"در حال ثبت...");
+      const id=$("shortcutId").value,code=$("shortcutCode").value.trim(),pkg=$("shortcutPackage").value,name=$("shortcutName").value.trim(),sort=Number($("shortcutSortOrder").value||10);
+      if(!/^[0-9*#]{1,12}$/.test(code)||!name||!Number.isInteger(sort)||sort<0)return notice("shortcutMsg","کد، نام یا ترتیب نمایش معتبر نیست.","error");
+      busy("saveShortcutBtn",true,"در حال ذخیره...");
       try{
-        const {error}=await db.from("th_app_shortcuts").insert({code,package_name:pkg,display_name:name,is_active:true,created_by:currentUser.id});
-        if(error)throw error;
-        await loadShortcuts();$("shortcutForm").reset();notice("shortcutMsg","کد جدید ثبت شد.","success");
-      }catch(err){notice("shortcutMsg","ثبت کد ناموفق بود: "+(err.message||"خطا"),"error");}
-      finally{busy("saveShortcutBtn",false,"ثبت کد");}
+        const payload={code,package_name:pkg,display_name:name,sort_order:sort,updated_at:new Date().toISOString()};
+        let result;
+        if(id) result=await db.from("th_app_shortcuts").update(payload).eq("id",id);
+        else result=await db.from("th_app_shortcuts").insert({...payload,is_active:true,created_by:currentUser.id});
+        if(result.error)throw result.error;
+        await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:id?"shortcut_updated":"shortcut_created",details:{code,package_name:pkg}});
+        resetShortcutForm();await loadShortcuts();notice("shortcutMsg",id?"کد شماره‌گیر ویرایش شد.":"کد شماره‌گیر ثبت شد.","success");
+      }catch(err){notice("shortcutMsg","ذخیره کد ناموفق بود: "+(err.message||"خطا"),"error");}
+      finally{busy("saveShortcutBtn",false,$("shortcutId").value?"ذخیره تغییرات":"ثبت کد");}
     });
     $("shortcutTable").addEventListener("click",async e=>{
-      const b=e.target.closest("[data-toggle-shortcut]");if(!b)return;
-      const id=b.dataset.toggleShortcut,active=b.dataset.active==="true";
-      const {error}=await db.from("th_app_shortcuts").update({is_active:!active,updated_at:new Date().toISOString()}).eq("id",id);
-      if(error)toast("تغییر وضعیت کد ناموفق بود: "+error.message,"error");else{await loadShortcuts();toast("وضعیت کد تغییر کرد.","success");}
+      const edit=e.target.closest("[data-edit-shortcut]"),toggle=e.target.closest("[data-toggle-shortcut]");
+      try{
+        if(edit){
+          const {data,error}=await db.from("th_app_shortcuts").select("id,code,package_name,display_name,sort_order").eq("id",edit.dataset.editShortcut).single();
+          if(error)throw error;
+          $("shortcutId").value=data.id;$("shortcutCode").value=data.code;$("shortcutPackage").value=data.package_name;
+          $("shortcutName").value=data.display_name;$("shortcutSortOrder").value=data.sort_order??10;
+          $("saveShortcutBtn").textContent="ذخیره تغییرات";$("cancelShortcutEditBtn").classList.remove("hidden");
+          $("shortcutCode").focus();
+        }
+        if(toggle){
+          const id=toggle.dataset.toggleShortcut,active=toggle.dataset.active==="true";
+          const {error}=await db.from("th_app_shortcuts").update({is_active:!active,updated_at:new Date().toISOString()}).eq("id",id);
+          if(error)throw error;
+          await loadShortcuts();toast("وضعیت کد تغییر کرد.","success");
+        }
+      }catch(err){toast("عملیات کد شماره‌گیر ناموفق بود: "+err.message,"error");}
     });
 
     async function loadAnnouncementsAdmin(){
@@ -1036,6 +1229,7 @@
       try{
         const {error}=await db.from("th_app_announcements").insert({title,body,target_channel:channel,min_version_code:min,max_version_code:max||null,is_published:true,published_at:new Date().toISOString(),created_by:currentUser.id});
         if(error)throw error;
+        await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:"announcement_created",details:{title,target_channel:channel}});
         $("announcementForm").reset();await loadAnnouncementsAdmin();notice("announcementMsg","اطلاعیه منتشر شد.","success");
       }catch(err){notice("announcementMsg","ثبت اطلاعیه ناموفق بود: "+(err.message||"خطا"),"error");}
       finally{busy("saveAnnouncementBtn",false,"انتشار اطلاعیه");}
@@ -1043,13 +1237,13 @@
     $("announcementList").addEventListener("click",async e=>{
       const b=e.target.closest("[data-announcement-toggle]");if(!b)return;
       const {error}=await db.from("th_app_announcements").update({is_published:b.dataset.published!=="true",published_at:new Date().toISOString()}).eq("id",b.dataset.announcementToggle);
-      if(error)toast("تغییر وضعیت اطلاعیه ناموفق بود.","error");else{await loadAnnouncementsAdmin();toast("وضعیت اطلاعیه ذخیره شد.","success");}
+      if(error)toast("تغییر وضعیت اطلاعیه ناموفق بود.","error");else{await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:"announcement_status_updated",details:{announcement_id:b.dataset.announcementToggle,is_published:b.dataset.published!=="true"}});await loadAnnouncementsAdmin();toast("وضعیت اطلاعیه ذخیره شد.","success");}
     });
 
     async function loadSupportTickets(){
       const {data,error}=await db.from("th_support_tickets").select("id,subject,status,installation_id,created_at,last_message_at").order("last_message_at",{ascending:false}).limit(100);
       if(error){$("supportList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
-      supportTickets=data||[];$("supportCount").textContent=faNumber(supportTickets.length);
+      supportTickets=data||[];$("supportCount").textContent=faNumber(supportTickets.length)+" درخواست";
       $("statSupport").textContent=faNumber(supportTickets.length);
       $("supportList").innerHTML=supportTickets.length?supportTickets.map(t=>'<button class="support-ticket '+(selectedSupportTicket===t.id?'active':'')+'" data-ticket="'+t.id+'"><strong>'+escapeHtml(t.subject)+'</strong><span>'+escapeHtml(t.status)+' · '+formatDate(t.last_message_at,true)+'</span></button>').join(""):'<div class="empty-state">درخواستی دریافت نشده است.</div>';
       if(selectedSupportTicket && supportTickets.some(t=>t.id===selectedSupportTicket)) await loadSupportThread(selectedSupportTicket);
@@ -1064,6 +1258,7 @@
       $("supportMessages").innerHTML=(data||[]).map(m=>'<div class="support-message '+(m.sender_role==="admin"?"admin":"user")+'"><small>'+(m.sender_role==="admin"?"پاسخ مدیر":"پیام کاربر")+' · '+formatDate(m.created_at,true)+'</small>'+escapeHtml(m.message)+'</div>').join("");
       $("supportStatus").value=ticket.status;
       $("supportReplyForm").classList.toggle("hidden", !["owner","publisher"].includes(currentRole));
+      $("supportReply").placeholder = ticket.status === "closed" ? "این درخواست بسته شده است." : "پاسخ خود را بنویس...";
       $("supportList").querySelectorAll(".support-ticket").forEach(x=>x.classList.toggle("active",x.dataset.ticket===id));
     }
     $("supportList").addEventListener("click",e=>{
@@ -1072,14 +1267,19 @@
     $("supportReplyForm").addEventListener("submit",async e=>{
       e.preventDefault();if(!selectedSupportTicket)return;
       const message=$("supportReply").value.trim(),status=$("supportStatus").value;
-      if(!message)return toast("متن پاسخ را وارد کن.","error");
+      if(!message && !status)return toast("متن پاسخ یا وضعیت درخواست را مشخص کن.","error");
       try{
-        const {error:msgError}=await db.from("th_support_messages").insert({ticket_id:selectedSupportTicket,sender_role:"admin",sender_user_id:currentUser.id,message});
-        if(msgError)throw msgError;
-        const {error:ticketError}=await db.from("th_support_tickets").update({status,last_message_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",selectedSupportTicket);
+        if(message){
+          const {error:msgError}=await db.from("th_support_messages").insert({ticket_id:selectedSupportTicket,sender_role:"admin",sender_user_id:currentUser.id,message});
+          if(msgError)throw msgError;
+        }
+        const now=new Date().toISOString();
+        const update={status,updated_at:now};if(message)update.last_message_at=now;
+        const {error:ticketError}=await db.from("th_support_tickets").update(update).eq("id",selectedSupportTicket);
         if(ticketError)throw ticketError;
-        $("supportReply").value="";await loadSupportTickets();toast("پاسخ برای کاربر ارسال شد.","success");
-      }catch(err){toast("ارسال پاسخ ناموفق بود: "+(err.message||"خطا"),"error");}
+        await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:message?"support_reply_sent":"support_status_updated",details:{ticket_id:selectedSupportTicket,status}});
+        $("supportReply").value="";await loadSupportTickets();toast(message?"پاسخ برای کاربر ارسال شد.":"وضعیت درخواست ذخیره شد.","success");
+      }catch(err){toast("ذخیره پاسخ ناموفق بود: "+(err.message||"خطا"),"error");}
     });
     $("refreshSupportBtn").addEventListener("click",loadSupportTickets);
 
@@ -1120,7 +1320,7 @@
     $("appSettingsForm").addEventListener("submit",async e=>{
       e.preventDefault();clearNotice("appSettingsMsg");busy("saveAppSettingsBtn",true,"در حال ذخیره...");
       try{
-        const payload={app_description:$("appDescription").value.trim(),support_email:$("supportEmail").value.trim(),maintenance_mode:$("maintenanceMode").checked,maintenance_message:$("maintenanceMessage").value.trim(),updated_at:new Date().toISOString(),updated_by:currentUser.id};
+        const payload={app_description:$("appDescription").value.trim(),support_email:$("supportEmail").value.trim(),support_enabled:$("supportEnabled").checked,maintenance_mode:$("maintenanceMode").checked,maintenance_message:$("maintenanceMessage").value.trim(),updated_at:new Date().toISOString(),updated_by:currentUser.id};
         const {error}=await db.from("th_app_settings").update(payload).eq("id",1);if(error)throw error;
         await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:"app_settings_updated",details:{maintenance_mode:payload.maintenance_mode}});
         notice("appSettingsMsg","تنظیمات عمومی ذخیره شد.","success");
@@ -1131,7 +1331,9 @@
     async function loadAdminUsers(){
       try{
         const result=await adminFunction({action:"list"});
-        $("adminsList").innerHTML=result.admins.length?result.admins.map(a=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(a.username)+'</div><div class="quick-label">'+escapeHtml(a.email)+'</div></div><div class="table-actions"><select class="control" data-role-select="'+a.user_id+'" style="width:125px"><option value="owner" '+(a.role==="owner"?"selected":"")+'>مدیر اصلی</option><option value="publisher" '+(a.role==="publisher"?"selected":"")+'>مدیر انتشار</option><option value="viewer" '+(a.role==="viewer"?"selected":"")+'>ناظر</option></select><button class="btn secondary small-btn" data-save-role="'+a.user_id+'">ذخیره نقش</button><button class="btn danger small-btn" data-delete-admin="'+a.user_id+'">حذف</button></div></div>').join(""):'<div class="empty-state">مدیری ثبت نشده است.</div>';
+        const own=result.admins.find(a=>a.user_id===currentUser.id);
+        if(own){currentMfaRequired=!!own.mfa_required;$("mfaRequired").checked=currentMfaRequired;}
+        $("adminsList").innerHTML=result.admins.length?result.admins.map(a=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(a.username)+'</div><div class="quick-label">'+escapeHtml(a.email)+' · '+(a.mfa_required?'MFA اجباری':'MFA اختیاری')+'</div></div><div class="table-actions"><select class="control" data-role-select="'+a.user_id+'" style="width:125px"><option value="owner" '+(a.role==="owner"?"selected":"")+'>مدیر اصلی</option><option value="publisher" '+(a.role==="publisher"?"selected":"")+'>مدیر انتشار</option><option value="viewer" '+(a.role==="viewer"?"selected":"")+'>ناظر</option></select><button class="btn secondary small-btn" data-save-role="'+a.user_id+'">ذخیره نقش</button><button class="btn danger small-btn" data-delete-admin="'+a.user_id+'">حذف</button></div></div>').join(""):'<div class="empty-state">مدیری ثبت نشده است.</div>';
       }catch(error){$("adminsList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';}
     }
     $("adminForm").addEventListener("submit",async e=>{
@@ -1153,7 +1355,11 @@
     async function loadMfaStatus(){
       try{
         const {data,error}=await db.auth.mfa.listFactors();if(error)throw error;
-        const factors=data?.totp||[];$("mfaStatus").textContent=factors.some(f=>f.status==="verified")?"احراز هویت دومرحله‌ای فعال است.":"احراز هویت دومرحله‌ای هنوز فعال نشده است.";
+        const factors=[...(data?.totp||[]),...(data?.phone||[])];
+        const verified=factors.filter(f=>f.status==="verified");
+        $("mfaStatus").textContent=verified.length?"عامل احراز هویت دومرحله‌ای فعال است ("+verified.length+").":"احراز هویت دومرحله‌ای هنوز فعال نشده است.";
+        $("mfaRequired").checked=currentMfaRequired;
+        $("mfaDisableBtn").disabled=verified.length===0;
       }catch(error){$("mfaStatus").textContent="وضعیت MFA قابل دریافت نیست: "+error.message;}
     }
     let pendingMfaFactor=null;
@@ -1169,18 +1375,90 @@
         if(!pendingMfaFactor)throw new Error("ابتدا QR را اسکن کن.");
         const {data:challenge,error:challengeError}=await db.auth.mfa.challenge({factorId:pendingMfaFactor});if(challengeError)throw challengeError;
         const {error}=await db.auth.mfa.verify({factorId:pendingMfaFactor,challengeId:challenge.id,code:$("mfaCode").value.trim()});if(error)throw error;
-        $("mfaSetup").classList.add("hidden");toast("احراز هویت دومرحله‌ای فعال شد.","success");await loadMfaStatus();
+        $("mfaSetup").classList.add("hidden");pendingMfaFactor=null;$("mfaCode").value="";
+        toast("احراز هویت دومرحله‌ای فعال شد.","success");await loadMfaStatus();
       }catch(error){toast("تأیید کد ناموفق بود: "+error.message,"error");}
     });
+    $("mfaRequiredForm").addEventListener("submit",async e=>{
+      e.preventDefault();clearNotice("mfaRequiredMsg");
+      const required=$("mfaRequired").checked;
+      try{
+        if(required){
+          const {data,error}=await db.auth.mfa.getAuthenticatorAssuranceLevel();if(error)throw error;
+          if(data.currentLevel!=="aal2")throw new Error("ابتدا عامل TOTP را تأیید کن و سپس الزام MFA را فعال کن.");
+        }
+        const result=await adminFunction({action:"set_mfa_required",user_id:currentUser.id,required});
+        currentMfaRequired=result.mfa_required;
+        notice("mfaRequiredMsg",required?"از این پس ورود به پنل به تأیید دومرحله‌ای نیاز دارد.":"الزام MFA برای ورود غیرفعال شد.","success");
+        await loadAdminUsers();await loadMfaStatus();
+      }catch(error){notice("mfaRequiredMsg","ذخیره الزام MFA ناموفق بود: "+error.message,"error");$("mfaRequired").checked=currentMfaRequired;}
+    });
+    $("mfaDisableBtn").addEventListener("click",async()=>{
+      if(!confirm("تمام عامل‌های احراز هویت دومرحله‌ای حذف شوند؟"))return;
+      try{
+        if(currentMfaRequired){
+          const result=await adminFunction({action:"set_mfa_required",user_id:currentUser.id,required:false});
+          currentMfaRequired=result.mfa_required;
+        }
+        const {data,error}=await db.auth.mfa.listFactors();if(error)throw error;
+        const factors=[...(data?.totp||[]),...(data?.phone||[])].filter(f=>f.status==="verified");
+        for(const factor of factors){const {error:removeError}=await db.auth.mfa.unenroll({factorId:factor.id});if(removeError)throw removeError;}
+        $("mfaSetup").classList.add("hidden");await loadAdminUsers();await loadMfaStatus();
+        toast("عامل‌های MFA حذف شدند.","success");
+      }catch(error){toast("حذف عامل‌های MFA ناموفق بود: "+error.message,"error");}
+    });
 
+    async function loadReleaseDrafts(){
+      const {data,error}=await db.from("th_app_release_drafts").select("id,version_name,version_code,release_notes,update_policy,min_supported_version_code,channel,rollout_percent,created_at").order("created_at",{ascending:false}).limit(30);
+      if(error){$("draftList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
+      const rows=data||[];
+      $("draftList").innerHTML=rows.length?rows.map(d=>'<div class="quick-row"><div><div class="quick-value">نسخه '+escapeHtml(d.version_name)+' · کد '+faNumber(d.version_code)+'</div><div class="quick-label">'+escapeHtml(d.channel)+' · '+formatDate(d.created_at,true)+'</div></div><div class="table-actions"><button class="btn secondary small-btn" data-load-draft="'+d.id+'">بارگذاری</button><button class="btn danger small-btn" data-delete-draft="'+d.id+'">حذف</button></div></div>').join(""):'<div class="empty-state">پیش‌نویسی ذخیره نشده است.</div>';
+    }
+    $("draftList").addEventListener("click",async e=>{
+      const load=e.target.closest("[data-load-draft]"),del=e.target.closest("[data-delete-draft]");
+      try{
+        if(load){
+          const {data,error}=await db.from("th_app_release_drafts").select("*").eq("id",load.dataset.loadDraft).single();if(error)throw error;
+          $("versionName").value=data.version_name;$("versionCode").value=data.version_code;$("releaseNotes").value=data.release_notes||"";
+          $("updatePolicy").value=data.update_policy;$("minSupportedVersion").value=data.min_supported_version_code||1;
+          $("releaseChannel").value=data.channel||"stable";$("rolloutPercent").value=data.rollout_percent??100;
+          $("apkFile").value="";setVisible("fileMeta",false);toast("پیش‌نویس در فرم انتشار بارگذاری شد؛ فایل APK را انتخاب کن.","success");
+          window.scrollTo({top:0,behavior:"smooth"});
+        }
+        if(del){
+          if(!confirm("این پیش‌نویس حذف شود؟"))return;
+          const {error}=await db.from("th_app_release_drafts").delete().eq("id",del.dataset.deleteDraft);if(error)throw error;
+          await loadReleaseDrafts();toast("پیش‌نویس حذف شد.","success");
+        }
+      }catch(error){toast("عملیات پیش‌نویس ناموفق بود: "+error.message,"error");}
+    });
     $("saveDraftBtn").addEventListener("click",async()=>{
       const versionName=$("versionName").value.trim(),versionCode=Number($("versionCode").value),notes=$("releaseNotes").value.trim();
       const min=Number($("minSupportedVersion").value||1),rollout=Number($("rolloutPercent").value||100);
-      if(!versionName||!Number.isInteger(versionCode)||versionCode<1||min<1||min>versionCode||rollout<0||rollout>100)return notice("publishMsg","اطلاعات پیش‌نویس معتبر نیست.","error");
+      if(!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.test(versionName)||!Number.isInteger(versionCode)||versionCode<1||min<1||min>versionCode||rollout<0||rollout>100)return notice("publishMsg","اطلاعات پیش‌نویس معتبر نیست.","error");
       try{
         const {error}=await db.from("th_app_release_drafts").insert({version_name:versionName,version_code:versionCode,release_notes:notes,update_policy:$("updatePolicy").value,min_supported_version_code:min,channel:$("releaseChannel").value,rollout_percent:rollout,created_by:currentUser.id});
-        if(error)throw error;notice("publishMsg","پیش‌نویس نسخه ذخیره شد. برای انتشار، فایل APK را انتخاب و انتشار را انجام بده.","success");
+        if(error)throw error;
+        await loadReleaseDrafts();notice("publishMsg","پیش‌نویس نسخه ذخیره شد. برای انتشار، فایل APK را انتخاب و انتشار را انجام بده.","success");
       }catch(error){notice("publishMsg","ذخیره پیش‌نویس ناموفق بود: "+error.message,"error");}
+    });
+
+    $("mfaLoginVerifyBtn").addEventListener("click",async()=>{
+      clearNotice("mfaLoginMsg");
+      try{
+        if(!pendingLoginFactorId||!pendingLoginChallengeId)throw new Error("درخواست تأیید دومرحله‌ای آماده نیست؛ دوباره وارد شو.");
+        const {error}=await db.auth.mfa.verify({factorId:pendingLoginFactorId,challengeId:pendingLoginChallengeId,code:$("mfaLoginCode").value.trim()});
+        if(error)throw error;
+        pendingLoginFactorId=null;pendingLoginChallengeId=null;
+        setVisible("mfaLoginBox",false);$("loginForm").classList.remove("hidden");
+        await showDashboard();
+      }catch(error){notice("mfaLoginMsg","تأیید دومرحله‌ای ناموفق بود: "+error.message,"error");}
+    });
+    $("mfaLoginCancelBtn").addEventListener("click",async()=>{
+      await db.auth.signOut();currentUser=null;currentMfaRequired=false;
+      pendingLoginFactorId=null;pendingLoginChallengeId=null;
+      setVisible("mfaLoginBox",false);$("loginForm").classList.remove("hidden");$("mfaLoginCode").value="";
+      notice("loginMsg","ورود لغو شد.","info");
     });
 
     checkSession();
