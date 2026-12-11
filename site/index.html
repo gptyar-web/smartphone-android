@@ -669,6 +669,7 @@
     async function refreshAll() {
       try {
         await Promise.all([loadCreator(),loadReleases()]);
+        updateOverview();
         setConnection(true);
         if (currentPage === "activity") await loadActivity();
         toast("اطلاعات سامانه بروزرسانی شد.", "success");
