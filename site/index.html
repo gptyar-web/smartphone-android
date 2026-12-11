@@ -249,6 +249,7 @@
         <div class="eyebrow">ورود امن مدیر</div>
         <h2>خوش آمدید</h2>
         <p class="intro">برای ورود به مرکز مدیریت تلفن هوشمند، اطلاعات حساب مدیر را وارد کنید.</p>
+        <div id="startupMsg" class="notice hidden" role="alert"></div>
         <form id="loginForm" class="login-form">
           <div class="field">
             <label for="username">نام کاربری</label>
@@ -452,7 +453,21 @@
   </div>
 
   <script type="module">
-    import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+    let createClient;
+    try {
+      ({ createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm"));
+    } catch (primaryError) {
+      try {
+        ({ createClient } = await import("https://esm.sh/@supabase/supabase-js@2"));
+      } catch (fallbackError) {
+        const startup = document.getElementById("startupMsg");
+        if (startup) {
+          startup.textContent = "بارگذاری کتابخانه اتصال به پایگاه داده انجام نشد. دسترسی اینترنت به cdn.jsdelivr.net و esm.sh را بررسی کن و صفحه را دوباره بارگذاری کن.";
+          startup.className = "notice error";
+        }
+        throw fallbackError;
+      }
+    }
 
     const SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
     const SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
