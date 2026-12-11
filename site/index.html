@@ -161,11 +161,9 @@
       show("credentials");
       $("copyCredentials").addEventListener("click",()=>navigator.clipboard.writeText("نام کاربری: admin\nرمز عبور: "+result.password));
       message("bootstrapMsg","مدیر با موفقیت ساخته شد. در حال ورود به پنل...","success");
-      const { data, error }=await db.auth.signInWithPassword({email:ADMIN_EMAIL,password:result.password});
-      if (error) throw error;
-      currentUser=data.user;
-      await showDashboard();
-      show("credentials");
+      $("username").value=result.username;
+      $("password").value=result.password;
+      message("bootstrapMsg","حساب مدیر ایجاد شد. اطلاعات ورود را ذخیره کن و سپس روی «ورود به پنل» بزن.","success");
     } catch (e) {
       message("bootstrapMsg",e.message || "خطا در راه‌اندازی مدیر.","error");
     } finally { setBusy("bootstrapBtn",false); }
