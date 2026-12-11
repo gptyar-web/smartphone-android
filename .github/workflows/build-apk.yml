@@ -128,9 +128,6 @@ jobs:
 
       - name: Publish signed APK to Telefon Hooshmand update system
         if: ${{ hashFiles('dist/TelefonHooshmand-v1.1.0.apk') != '' }}
-        env:
-          ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
         run: |
           set -euo pipefail
           APK="dist/TelefonHooshmand-v1.1.0.apk"
