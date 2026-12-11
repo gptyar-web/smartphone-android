@@ -61,9 +61,35 @@ jobs:
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/telefon-hooshmand-release.jks
         run: |
+          set -euo pipefail
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           test -s "$ANDROID_KEYSTORE_PATH"
-          echo "ANDROID_KEYSTORE_PATH=$ANDROID_KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+          # PKCS12 keystores use the same password for the store and private key.
+          # Try both configured secrets so a swapped Actions secret does not break signing.
+          STORE_PASSWORD=""
+          if keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+            STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+          elif keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEY_PASSWORD" >/dev/null 2>&1; then
+            STORE_PASSWORD="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::error::The configured keystore could not be opened. Update ANDROID_KEYSTORE_BASE64 and its matching password in GitHub Actions secrets."
+            exit 1
+          fi
+          echo "::add-mask::$STORE_PASSWORD"
+
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-telefonhooshmand}"
+          if ! keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::ANDROID_KEY_ALIAS does not exist in the configured release keystore."
+            exit 1
+          fi
+
+          {
+            echo "ANDROID_KEYSTORE_PATH=$ANDROID_KEYSTORE_PATH"
+            echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "ANDROID_KEY_PASSWORD=$STORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
+          } >> "$GITHUB_ENV"
 
       - name: Build signed release APK
         if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
