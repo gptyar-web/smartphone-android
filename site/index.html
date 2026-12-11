@@ -306,7 +306,7 @@
         <div class="nav-caption">مدیریت سامانه</div>
         <button class="nav-link active" data-page="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg> نمای کلی</button>
         <button class="nav-link" data-page="releases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg> نسخه‌های منتشرشده</button>
-        <button class="nav-link" data-page="publish"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg> انتشار نسخه جدید</button>
+        <button class="nav-link" data-page="publish" data-publisher-only="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg> انتشار نسخه جدید</button>
         <div class="nav-caption" style="margin-top:18px">تنظیمات و گزارش‌ها</div>
         <button class="nav-link" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg> اطلاعات سازنده</button>
         <button class="nav-link" data-page="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h3l2-7 4 14 2-7h5"/></svg> گزارش فعالیت‌ها</button>
@@ -475,6 +475,7 @@
     const SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
     const ADMIN_EMAIL = "admin@telefon-hooshmand.invalid";
     const BOOTSTRAP_URL = SUPABASE_URL + "/functions/v1/th-admin-bootstrap";
+    const ADMIN_USERS_URL = SUPABASE_URL + "/functions/v1/th-admin-users";
     const BUCKET = "telefon-hooshmand-apks";
     const MAX_APK_SIZE = 150 * 1024 * 1024;
     const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -483,9 +484,12 @@
 
     const $ = (id) => document.getElementById(id);
     let currentUser = null;
+    let currentRole = "viewer";
     let releases = [];
     let creatorName = "";
     let currentPage = "overview";
+    let selectedSupportTicket = null;
+    let supportTickets = [];
 
     function setVisible(id, visible) { $(id).classList.toggle("hidden", !visible); }
     function escapeHtml(value) {
@@ -551,20 +555,37 @@
         overview:"نمای کلی",
         releases:"نسخه‌های منتشرشده",
         publish:"انتشار نسخه جدید",
-        settings:"اطلاعات سازنده",
-        activity:"گزارش فعالیت‌ها"
+        settings:"اطلاعات سازنده و تنظیمات",
+        activity:"گزارش فعالیت‌ها",
+        shortcuts:"کدهای شماره‌گیر",
+        announcements:"مرکز اطلاعیه‌ها",
+        support:"پشتیبانی کاربران",
+        analytics:"آمار و گزارش‌ها",
+        admins:"مدیران و امنیت"
       }[page] || "پنل مدیریت";
     }
     function showPage(page) {
+      const ownerPages = ["settings","shortcuts","admins"];
+      const publisherPages = ["publish","announcements"];
+      if (ownerPages.includes(page) && currentRole !== "owner") { toast("این بخش فقط برای مدیر اصلی فعال است.","error"); return; }
+      if (publisherPages.includes(page) && !["owner","publisher"].includes(currentRole)) { toast("دسترسی انتشار برای حساب شما فعال نیست.","error"); return; }
+      const target = $("page-" + page);
+      if (!target) return;
       currentPage = page;
       document.querySelectorAll(".page-view").forEach(el => el.classList.remove("active"));
-      $("page-" + page).classList.add("active");
+      target.classList.add("active");
       document.querySelectorAll(".nav-link").forEach(el => el.classList.toggle("active", el.dataset.page === page));
       $("currentPageTitle").textContent = pageTitle(page);
       $("sidebar").classList.remove("open");
       $("mobileOverlay").classList.remove("show");
       if (page === "activity") loadActivity();
       if (page === "releases") renderReleases();
+      if (page === "shortcuts") loadShortcuts();
+      if (page === "announcements") loadAnnouncementsAdmin();
+      if (page === "support") loadSupportTickets();
+      if (page === "analytics") loadAnalytics();
+      if (page === "admins") { loadAdminUsers(); loadMfaStatus(); }
+      if (page === "settings") loadCreator();
     }
     function initials(name) {
       const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -586,6 +607,9 @@
         ? (active.update_policy === "mandatory" ? "بروزرسانی اجباری فعال است" : "بروزرسانی اختیاری فعال است")
         : "برای فعال‌سازی، نسخه‌ای منتشر کن";
       $("overviewCreator").textContent = creatorName || "ثبت نشده";
+      if ($("statInstalls")) $("statInstalls").textContent = $("analyticsInstalls")?.textContent || "—";
+      if ($("statUpdates")) $("statUpdates").textContent = $("analyticsUpdates")?.textContent || "—";
+      if ($("statSupport")) $("statSupport").textContent = $("supportCount")?.textContent || "—";
       $("lastSync").textContent = formatDate(new Date().toISOString(), true);
       $("todayLabel").textContent = new Intl.DateTimeFormat("fa-IR", { weekday:"long",year:"numeric",month:"long",day:"numeric" }).format(new Date());
       const recent = releases.slice(0,3);
@@ -600,26 +624,23 @@
     function renderReleases() {
       $("releaseCount").textContent = faNumber(releases.length) + " نسخه";
       if (!releases.length) {
-        $("releaseTable").innerHTML = '<div class="empty-state"><div class="empty-icon">▤</div>هنوز نسخه‌ای در سامانه ثبت نشده است.</div>';
+        $("releaseTable").innerHTML = '<div class="empty-state">هنوز نسخه‌ای در سامانه ثبت نشده است.</div>';
         return;
       }
       const rows = releases.map(r => {
-        const policy = r.update_policy === "mandatory"
-          ? '<span class="pill warning">اجباری</span>'
-          : '<span class="pill info">اختیاری</span>';
-        const status = r.is_published
-          ? '<span class="pill success">نسخه فعال</span>'
-          : '<span class="pill muted-pill">آرشیوشده</span>';
-        const action = r.is_published
-          ? '<button class="btn danger small-btn" type="button" data-unpublish="' + escapeHtml(r.id) + '">غیرفعال‌سازی</button>'
+        const policy = r.update_policy === "mandatory" ? '<span class="pill warning">اجباری</span>' : '<span class="pill info">اختیاری</span>';
+        const status = r.is_published ? '<span class="pill success">فعال</span>' : '<span class="pill muted-pill">آرشیو</span>';
+        const channel = r.channel === "beta" ? '<span class="pill warning">Beta</span>' : '<span class="pill info">Stable</span>';
+        const action = r.is_published && ["owner","publisher"].includes(currentRole)
+          ? '<button class="btn danger small-btn" type="button" data-unpublish="' + escapeHtml(r.id) + '">توقف انتشار</button>'
           : '<span class="muted small">—</span>';
-        return '<tr><td><div class="version-cell"><strong>نسخه ' + escapeHtml(r.version_name) + '</strong><span>کد ' + faNumber(r.version_code) + '</span></div></td><td>' + policy + '</td><td>' + status + '</td><td>' + formatDate(r.published_at || r.created_at, true) + '</td><td><div class="table-actions">' + action + '</div></td></tr>';
+        return '<tr><td><div class="version-cell"><strong>نسخه ' + escapeHtml(r.version_name) + '</strong><span>کد ' + faNumber(r.version_code) + '</span></div></td><td>' + channel + '</td><td>' + policy + '</td><td>' + faNumber(r.rollout_percent ?? 100) + '٪</td><td>' + status + '</td><td>' + formatDate(r.published_at || r.created_at, true) + '</td><td><div class="table-actions">' + action + '</div></td></tr>';
       }).join("");
-      $("releaseTable").innerHTML = '<div class="table-wrap"><table><thead><tr><th>نسخه</th><th>سیاست بروزرسانی</th><th>وضعیت</th><th>تاریخ انتشار</th><th>عملیات</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      $("releaseTable").innerHTML = '<div class="table-wrap"><table><thead><tr><th>نسخه</th><th>کانال</th><th>سیاست</th><th>انتشار</th><th>وضعیت</th><th>تاریخ</th><th>عملیات</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function loadCreator() {
       const { data, error } = await db.from("th_app_settings")
-        .select("creator_first_name,creator_last_name")
+        .select("creator_first_name,creator_last_name,app_description,support_email,maintenance_mode,maintenance_message")
         .eq("id",1).maybeSingle();
       if (error) throw error;
       const first = data?.creator_first_name || "";
@@ -628,10 +649,14 @@
       $("lastName").value = last;
       creatorName = (first + " " + last).trim();
       updateCreatorPreview();
+      if ($("appDescription")) $("appDescription").value = data?.app_description || "";
+      if ($("supportEmail")) $("supportEmail").value = data?.support_email || "";
+      if ($("maintenanceMode")) $("maintenanceMode").checked = !!data?.maintenance_mode;
+      if ($("maintenanceMessage")) $("maintenanceMessage").value = data?.maintenance_message || "";
     }
     async function loadReleases() {
       const { data, error } = await db.from("th_app_releases")
-        .select("id,version_name,version_code,release_notes,update_policy,is_published,published_at,created_at,apk_object_path")
+        .select("id,version_name,version_code,release_notes,update_policy,is_published,published_at,created_at,apk_object_path,min_supported_version_code,channel,rollout_percent,apk_sha256")
         .order("version_code",{ascending:false}).limit(100);
       if (error) throw error;
       releases = data || [];
@@ -674,6 +699,8 @@
         updateOverview();
         setConnection(true);
         if (currentPage === "activity") await loadActivity();
+        if (currentPage === "analytics") await loadAnalytics();
+        if (currentPage === "support") await loadSupportTickets();
         toast("اطلاعات سامانه بروزرسانی شد.", "success");
       } catch (error) {
         setConnection(false);
@@ -684,8 +711,11 @@
       setVisible("loginView",false);
       setVisible("appShell",true);
       setConnection(true);
+      document.querySelectorAll("[data-owner-only]").forEach(el => el.classList.toggle("hidden", currentRole !== "owner"));
+      document.querySelectorAll("[data-publisher-only]").forEach(el => el.classList.toggle("hidden", !["owner","publisher"].includes(currentRole)));
       await refreshAll();
       showPage("overview");
+      await loadAnalytics();
     }
     async function checkSession() {
       try {
@@ -693,12 +723,13 @@
         if (error) throw error;
         if (!data.session) return;
         const { data: adminRow, error: roleError } = await db.from("th_admins")
-          .select("username").eq("user_id",data.session.user.id).maybeSingle();
+          .select("username,role").eq("user_id",data.session.user.id).maybeSingle();
         if (roleError || !adminRow) {
           await db.auth.signOut();
           return;
         }
         currentUser = data.session.user;
+        currentRole = adminRow.role || "viewer";
         await showDashboard();
       } catch (error) {
         setConnection(false);
@@ -718,12 +749,13 @@
         const { data, error } = await db.auth.signInWithPassword({ email, password });
         if (error) throw error;
         const { data: adminRow, error: roleError } = await db.from("th_admins")
-          .select("username").eq("user_id",data.user.id).maybeSingle();
+          .select("username,role").eq("user_id",data.user.id).maybeSingle();
         if (roleError || !adminRow) {
           await db.auth.signOut();
           throw new Error("این حساب دسترسی مدیریت پنل را ندارد.");
         }
         currentUser = data.user;
+        currentRole = adminRow.role || "viewer";
         await showDashboard();
       } catch (error) {
         const text = error.message && /fetch|network|load failed/i.test(error.message)
@@ -850,9 +882,12 @@
       const versionCode = Number($("versionCode").value);
       const policy = $("updatePolicy").value;
       const notes = $("releaseNotes").value.trim();
+      const minSupported = Number($("minSupportedVersion").value || 1);
+      const channel = $("releaseChannel").value;
+      const rollout = Number($("rolloutPercent").value || 100);
       const file = $("apkFile").files[0];
 
-      if (!versionName || !Number.isInteger(versionCode) || versionCode < 1 || !file) {
+      if (!versionName || !Number.isInteger(versionCode) || versionCode < 1 || !Number.isInteger(minSupported) || minSupported < 1 || minSupported > versionCode || !Number.isInteger(rollout) || rollout < 0 || rollout > 100 || !file) {
         return notice("publishMsg","نام نسخه، کد نسخه و فایل APK را کامل وارد کن.","error");
       }
       if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.test(versionName)) {
@@ -887,13 +922,18 @@
         if (uploadError) throw uploadError;
 
         busy("publishBtn",true,"در حال ثبت انتشار...");
-        const { data: releaseId, error: publishError } = await db.rpc("th_publish_release",{
+        const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+        const apkSha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2,"0")).join("");
+        const { data: releaseId, error: publishError } = await db.rpc("th_publish_release_v2",{
           p_version_name:versionName,
           p_version_code:versionCode,
           p_release_notes:notes,
           p_update_policy:policy,
           p_apk_object_path:objectPath,
-          p_min_supported_version_code:1
+          p_min_supported_version_code:minSupported,
+          p_channel:channel,
+          p_rollout_percent:rollout,
+          p_apk_sha256:apkSha256
         });
         if (publishError) throw publishError;
         if (!releaseId) throw new Error("شناسه نسخه جدید از پایگاه داده دریافت نشد.");
@@ -941,6 +981,206 @@
         button.disabled = false;
         toast("غیرفعال‌سازی ناموفق بود: " + (error.message || "خطا"),"error");
       }
+    });
+
+
+    async function adminFunction(payload) {
+      const { data:{session} } = await db.auth.getSession();
+      if (!session) throw new Error("نشست مدیر منقضی شده است.");
+      const response = await fetch(ADMIN_USERS_URL,{
+        method:"POST",
+        headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY,"Authorization":"Bearer "+session.access_token},
+        body:JSON.stringify(payload)
+      });
+      const result = await response.json().catch(()=>({}));
+      if (!response.ok || !result.success) throw new Error(result.error || "عملیات مدیران انجام نشد.");
+      return result;
+    }
+
+    async function loadShortcuts() {
+      const {data,error}=await db.from("th_app_shortcuts").select("id,code,package_name,display_name,is_active,sort_order").order("sort_order",{ascending:true});
+      if(error){$("shortcutTable").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
+      const rows=data||[];
+      $("shortcutTable").innerHTML=rows.length?rows.map(x=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(x.code)+' · '+escapeHtml(x.display_name)+'</div><div class="quick-label">'+escapeHtml(x.package_name)+'</div></div><div class="table-actions"><span class="pill '+(x.is_active?'success':'muted-pill')+'">'+(x.is_active?'فعال':'غیرفعال')+'</span><button class="btn secondary small-btn" data-toggle-shortcut="'+x.id+'" data-active="'+x.is_active+'">'+(x.is_active?'غیرفعال‌کردن':'فعال‌کردن')+'</button></div></div>').join(""):'<div class="empty-state">هنوز کدی ثبت نشده است.</div>';
+    }
+    $("shortcutForm").addEventListener("submit",async e=>{
+      e.preventDefault();clearNotice("shortcutMsg");
+      const code=$("shortcutCode").value.trim(),pkg=$("shortcutPackage").value,name=$("shortcutName").value.trim();
+      if(!/^[0-9*#]{1,12}$/.test(code)||!name)return notice("shortcutMsg","کد یا نام برنامه معتبر نیست.","error");
+      busy("saveShortcutBtn",true,"در حال ثبت...");
+      try{
+        const {error}=await db.from("th_app_shortcuts").insert({code,package_name:pkg,display_name:name,is_active:true,created_by:currentUser.id});
+        if(error)throw error;
+        await loadShortcuts();$("shortcutForm").reset();notice("shortcutMsg","کد جدید ثبت شد.","success");
+      }catch(err){notice("shortcutMsg","ثبت کد ناموفق بود: "+(err.message||"خطا"),"error");}
+      finally{busy("saveShortcutBtn",false,"ثبت کد");}
+    });
+    $("shortcutTable").addEventListener("click",async e=>{
+      const b=e.target.closest("[data-toggle-shortcut]");if(!b)return;
+      const id=b.dataset.toggleShortcut,active=b.dataset.active==="true";
+      const {error}=await db.from("th_app_shortcuts").update({is_active:!active,updated_at:new Date().toISOString()}).eq("id",id);
+      if(error)toast("تغییر وضعیت کد ناموفق بود: "+error.message,"error");else{await loadShortcuts();toast("وضعیت کد تغییر کرد.","success");}
+    });
+
+    async function loadAnnouncementsAdmin(){
+      const {data,error}=await db.from("th_app_announcements").select("*").order("created_at",{ascending:false}).limit(100);
+      if(error){$("announcementList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
+      $("announcementList").innerHTML=(data||[]).length?(data||[]).map(x=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(x.title)+'</div><div class="quick-label">'+escapeHtml(x.target_channel)+' · '+formatDate(x.created_at,true)+'</div></div><div class="table-actions"><span class="pill '+(x.is_published?'success':'muted-pill')+'">'+(x.is_published?'منتشرشده':'پیش‌نویس')+'</span><button class="btn danger small-btn" data-announcement-toggle="'+x.id+'" data-published="'+x.is_published+'">'+(x.is_published?'لغو انتشار':'انتشار')+'</button></div></div>').join(""):'<div class="empty-state">اطلاعیه‌ای ثبت نشده است.</div>';
+    }
+    $("announcementForm").addEventListener("submit",async e=>{
+      e.preventDefault();clearNotice("announcementMsg");
+      const title=$("announcementTitle").value.trim(),body=$("announcementBody").value.trim(),channel=$("announcementChannel").value;
+      const min=Number($("announcementMin").value||1),max=Number($("announcementMax").value||0);
+      if(!title||!body||min<1||(max&&max<min))return notice("announcementMsg","اطلاعات اطلاعیه معتبر نیست.","error");
+      busy("saveAnnouncementBtn",true,"در حال انتشار...");
+      try{
+        const {error}=await db.from("th_app_announcements").insert({title,body,target_channel:channel,min_version_code:min,max_version_code:max||null,is_published:true,published_at:new Date().toISOString(),created_by:currentUser.id});
+        if(error)throw error;
+        $("announcementForm").reset();await loadAnnouncementsAdmin();notice("announcementMsg","اطلاعیه منتشر شد.","success");
+      }catch(err){notice("announcementMsg","ثبت اطلاعیه ناموفق بود: "+(err.message||"خطا"),"error");}
+      finally{busy("saveAnnouncementBtn",false,"انتشار اطلاعیه");}
+    });
+    $("announcementList").addEventListener("click",async e=>{
+      const b=e.target.closest("[data-announcement-toggle]");if(!b)return;
+      const {error}=await db.from("th_app_announcements").update({is_published:b.dataset.published!=="true",published_at:new Date().toISOString()}).eq("id",b.dataset.announcementToggle);
+      if(error)toast("تغییر وضعیت اطلاعیه ناموفق بود.","error");else{await loadAnnouncementsAdmin();toast("وضعیت اطلاعیه ذخیره شد.","success");}
+    });
+
+    async function loadSupportTickets(){
+      const {data,error}=await db.from("th_support_tickets").select("id,subject,status,installation_id,created_at,last_message_at").order("last_message_at",{ascending:false}).limit(100);
+      if(error){$("supportList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
+      supportTickets=data||[];$("supportCount").textContent=faNumber(supportTickets.length);
+      $("statSupport").textContent=faNumber(supportTickets.length);
+      $("supportList").innerHTML=supportTickets.length?supportTickets.map(t=>'<button class="support-ticket '+(selectedSupportTicket===t.id?'active':'')+'" data-ticket="'+t.id+'"><strong>'+escapeHtml(t.subject)+'</strong><span>'+escapeHtml(t.status)+' · '+formatDate(t.last_message_at,true)+'</span></button>').join(""):'<div class="empty-state">درخواستی دریافت نشده است.</div>';
+      if(selectedSupportTicket && supportTickets.some(t=>t.id===selectedSupportTicket)) await loadSupportThread(selectedSupportTicket);
+    }
+    async function loadSupportThread(id){
+      selectedSupportTicket=id;
+      const ticket=supportTickets.find(t=>t.id===id);if(!ticket)return;
+      const {data,error}=await db.from("th_support_messages").select("id,sender_role,message,created_at").eq("ticket_id",id).order("created_at",{ascending:true});
+      if(error){toast("دریافت پیام‌ها ناموفق بود: "+error.message,"error");return;}
+      $("supportThreadTitle").textContent=ticket.subject;
+      $("supportThreadMeta").textContent="شناسه نصب: "+ticket.installation_id+" · "+formatDate(ticket.created_at,true);
+      $("supportMessages").innerHTML=(data||[]).map(m=>'<div class="support-message '+(m.sender_role==="admin"?"admin":"user")+'"><small>'+(m.sender_role==="admin"?"پاسخ مدیر":"پیام کاربر")+' · '+formatDate(m.created_at,true)+'</small>'+escapeHtml(m.message)+'</div>').join("");
+      $("supportStatus").value=ticket.status;
+      $("supportReplyForm").classList.toggle("hidden", !["owner","publisher"].includes(currentRole));
+      $("supportList").querySelectorAll(".support-ticket").forEach(x=>x.classList.toggle("active",x.dataset.ticket===id));
+    }
+    $("supportList").addEventListener("click",e=>{
+      const b=e.target.closest("[data-ticket]");if(b)loadSupportThread(b.dataset.ticket);
+    });
+    $("supportReplyForm").addEventListener("submit",async e=>{
+      e.preventDefault();if(!selectedSupportTicket)return;
+      const message=$("supportReply").value.trim(),status=$("supportStatus").value;
+      if(!message)return toast("متن پاسخ را وارد کن.","error");
+      try{
+        const {error:msgError}=await db.from("th_support_messages").insert({ticket_id:selectedSupportTicket,sender_role:"admin",sender_user_id:currentUser.id,message});
+        if(msgError)throw msgError;
+        const {error:ticketError}=await db.from("th_support_tickets").update({status,last_message_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",selectedSupportTicket);
+        if(ticketError)throw ticketError;
+        $("supportReply").value="";await loadSupportTickets();toast("پاسخ برای کاربر ارسال شد.","success");
+      }catch(err){toast("ارسال پاسخ ناموفق بود: "+(err.message||"خطا"),"error");}
+    });
+    $("refreshSupportBtn").addEventListener("click",loadSupportTickets);
+
+    async function loadAnalytics(){
+      try{
+        const [inst,active,events,errors,versions,tickets]=await Promise.all([
+          db.from("th_app_installations").select("install_id",{count:"exact",head:true}),
+          db.from("th_app_installations").select("install_id",{count:"exact",head:true}).gte("last_seen_at",new Date(Date.now()-30*86400000).toISOString()),
+          db.from("th_app_update_events").select("id",{count:"exact",head:true}),
+          db.from("th_app_diagnostics").select("id",{count:"exact",head:true}),
+          db.from("th_app_installations").select("app_version_code,app_version_name").limit(5000),
+          db.from("th_support_tickets").select("id",{count:"exact",head:true})
+        ]);
+        if(inst.error)throw inst.error;if(active.error)throw active.error;if(events.error)throw events.error;if(errors.error)throw errors.error;if(versions.error)throw versions.error;if(tickets.error)throw tickets.error;
+        $("analyticsInstalls").textContent=faNumber(inst.count||0);$("analyticsActive").textContent=faNumber(active.count||0);
+        $("analyticsUpdates").textContent=faNumber(events.count||0);$("analyticsErrors").textContent=faNumber(errors.count||0);
+        $("statInstalls").textContent=faNumber(inst.count||0);$("statUpdates").textContent=faNumber(events.count||0);
+        $("statSupport").textContent=faNumber(tickets.count||0);
+        const counts={};(versions.data||[]).forEach(v=>{const key=(v.app_version_name||"نامشخص")+" (کد "+v.app_version_code+")";counts[key]=(counts[key]||0)+1;});
+        const list=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
+        $("versionDistribution").innerHTML=list.length?list.map(([name,count])=>'<div class="quick-row"><span class="quick-label">'+escapeHtml(name)+'</span><strong class="quick-value">'+faNumber(count)+'</strong></div>').join(""):'<div class="empty-state">هنوز نصب ثبت نشده است.</div>';
+        const {data:diag}=await db.from("th_app_diagnostics").select("error_code,message,app_version_code,created_at").order("created_at",{ascending:false}).limit(30);
+        $("diagnosticsList").innerHTML=(diag||[]).length?(diag||[]).map(d=>'<div class="activity-item"><div class="activity-content"><strong>'+escapeHtml(d.error_code)+' · نسخه '+faNumber(d.app_version_code)+'</strong><p>'+escapeHtml(d.message)+'</p></div><div class="activity-time">'+formatDate(d.created_at,true)+'</div></div>').join(""):'<div class="empty-state">خطای فنی ثبت نشده است.</div>';
+      }catch(error){$("versionDistribution").innerHTML='<div class="notice error">دریافت آمار ناموفق بود: '+escapeHtml(error.message)+'</div>';}
+    }
+    $("exportAnalyticsBtn").addEventListener("click",async()=>{
+      try{
+        const {data,error}=await db.from("th_app_installations").select("install_id,app_version_code,app_version_name,android_sdk,channel,first_seen_at,last_seen_at").limit(5000);
+        if(error)throw error;
+        const header=["install_id","app_version_code","app_version_name","android_sdk","channel","first_seen_at","last_seen_at"];
+        const rows=(data||[]).map(x=>header.map(k=>JSON.stringify(x[k]??"")).join(","));
+        const csv=[header.join(","),...rows].join("\r\n");
+        const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
+        const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="telefon-hooshmand-installations.csv";a.click();URL.revokeObjectURL(url);
+      }catch(e){toast("خروجی CSV آماده نشد: "+e.message,"error");}
+    });
+
+    $("appSettingsForm").addEventListener("submit",async e=>{
+      e.preventDefault();clearNotice("appSettingsMsg");busy("saveAppSettingsBtn",true,"در حال ذخیره...");
+      try{
+        const payload={app_description:$("appDescription").value.trim(),support_email:$("supportEmail").value.trim(),maintenance_mode:$("maintenanceMode").checked,maintenance_message:$("maintenanceMessage").value.trim(),updated_at:new Date().toISOString(),updated_by:currentUser.id};
+        const {error}=await db.from("th_app_settings").update(payload).eq("id",1);if(error)throw error;
+        await db.from("th_app_audit_logs").insert({admin_user_id:currentUser.id,action:"app_settings_updated",details:{maintenance_mode:payload.maintenance_mode}});
+        notice("appSettingsMsg","تنظیمات عمومی ذخیره شد.","success");
+      }catch(err){notice("appSettingsMsg","ذخیره تنظیمات ناموفق بود: "+err.message,"error");}
+      finally{busy("saveAppSettingsBtn",false,"ذخیره تنظیمات عمومی");}
+    });
+
+    async function loadAdminUsers(){
+      try{
+        const result=await adminFunction({action:"list"});
+        $("adminsList").innerHTML=result.admins.length?result.admins.map(a=>'<div class="quick-row"><div><div class="quick-value">'+escapeHtml(a.username)+'</div><div class="quick-label">'+escapeHtml(a.email)+'</div></div><div class="table-actions"><select class="control" data-role-select="'+a.user_id+'" style="width:125px"><option value="owner" '+(a.role==="owner"?"selected":"")+'>مدیر اصلی</option><option value="publisher" '+(a.role==="publisher"?"selected":"")+'>مدیر انتشار</option><option value="viewer" '+(a.role==="viewer"?"selected":"")+'>ناظر</option></select><button class="btn secondary small-btn" data-save-role="'+a.user_id+'">ذخیره نقش</button><button class="btn danger small-btn" data-delete-admin="'+a.user_id+'">حذف</button></div></div>').join(""):'<div class="empty-state">مدیری ثبت نشده است.</div>';
+      }catch(error){$("adminsList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';}
+    }
+    $("adminForm").addEventListener("submit",async e=>{
+      e.preventDefault();clearNotice("adminMsg");busy("createAdminBtn",true,"در حال ایجاد حساب...");
+      try{
+        await adminFunction({action:"create",username:$("adminUsername").value.trim(),email:$("adminEmail").value.trim(),password:$("adminPassword").value,role:$("adminRole").value});
+        $("adminForm").reset();notice("adminMsg","حساب مدیر ایجاد شد. اطلاعات ورود را به‌صورت امن در اختیار او قرار بده.","success");await loadAdminUsers();
+      }catch(error){notice("adminMsg","ایجاد مدیر ناموفق بود: "+error.message,"error");}
+      finally{busy("createAdminBtn",false,"ایجاد مدیر");}
+    });
+    $("adminsList").addEventListener("click",async e=>{
+      const save=e.target.closest("[data-save-role]");const del=e.target.closest("[data-delete-admin]");
+      try{
+        if(save){const id=save.dataset.saveRole;const role=$("adminsList").querySelector('[data-role-select="'+id+'"]').value;await adminFunction({action:"update_role",user_id:id,role});toast("نقش مدیر بروزرسانی شد.","success");await loadAdminUsers();}
+        if(del){if(!confirm("این مدیر حذف شود؟"))return;await adminFunction({action:"delete",user_id:del.dataset.deleteAdmin});toast("مدیر حذف شد.","success");await loadAdminUsers();}
+      }catch(error){toast("عملیات مدیران ناموفق بود: "+error.message,"error");}
+    });
+
+    async function loadMfaStatus(){
+      try{
+        const {data,error}=await db.auth.mfa.listFactors();if(error)throw error;
+        const factors=data?.totp||[];$("mfaStatus").textContent=factors.some(f=>f.status==="verified")?"احراز هویت دومرحله‌ای فعال است.":"احراز هویت دومرحله‌ای هنوز فعال نشده است.";
+      }catch(error){$("mfaStatus").textContent="وضعیت MFA قابل دریافت نیست: "+error.message;}
+    }
+    let pendingMfaFactor=null;
+    $("mfaEnrollBtn").addEventListener("click",async()=>{
+      try{
+        const {data,error}=await db.auth.mfa.enroll({factorType:"totp",friendlyName:"Telefon Hooshmand Admin"});if(error)throw error;
+        pendingMfaFactor=data.id;$("mfaSecret").textContent="کلید دستی: "+data.totp.secret;
+        $("mfaQr").src=data.totp.qr_code;$("mfaSetup").classList.remove("hidden");
+      }catch(error){toast("راه‌اندازی MFA ناموفق بود: "+error.message,"error");}
+    });
+    $("mfaVerifyBtn").addEventListener("click",async()=>{
+      try{
+        if(!pendingMfaFactor)throw new Error("ابتدا QR را اسکن کن.");
+        const {data:challenge,error:challengeError}=await db.auth.mfa.challenge({factorId:pendingMfaFactor});if(challengeError)throw challengeError;
+        const {error}=await db.auth.mfa.verify({factorId:pendingMfaFactor,challengeId:challenge.id,code:$("mfaCode").value.trim()});if(error)throw error;
+        $("mfaSetup").classList.add("hidden");toast("احراز هویت دومرحله‌ای فعال شد.","success");await loadMfaStatus();
+      }catch(error){toast("تأیید کد ناموفق بود: "+error.message,"error");}
+    });
+
+    $("saveDraftBtn").addEventListener("click",async()=>{
+      const versionName=$("versionName").value.trim(),versionCode=Number($("versionCode").value),notes=$("releaseNotes").value.trim();
+      const min=Number($("minSupportedVersion").value||1),rollout=Number($("rolloutPercent").value||100);
+      if(!versionName||!Number.isInteger(versionCode)||versionCode<1||min<1||min>versionCode||rollout<0||rollout>100)return notice("publishMsg","اطلاعات پیش‌نویس معتبر نیست.","error");
+      try{
+        const {error}=await db.from("th_app_release_drafts").insert({version_name:versionName,version_code:versionCode,release_notes:notes,update_policy:$("updatePolicy").value,min_supported_version_code:min,channel:$("releaseChannel").value,rollout_percent:rollout,created_by:currentUser.id});
+        if(error)throw error;notice("publishMsg","پیش‌نویس نسخه ذخیره شد. برای انتشار، فایل APK را انتخاب و انتشار را انجام بده.","success");
+      }catch(error){notice("publishMsg","ذخیره پیش‌نویس ناموفق بود: "+error.message,"error");}
     });
 
     checkSession();

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Telefon Hooshmand v1.1.0
+    name: Build Telefon Hooshmand v1.2.0
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -53,6 +53,15 @@ jobs:
           base64 --decode assets/app-icon.webp.b64 > app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp
           test -s app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp
           file app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp
+
+      - name: Download Vazirmatn fonts
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/fonts/ttf/Vazirmatn-Regular.ttf" -o app/src/main/assets/fonts/Vazirmatn-Regular.ttf
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/fonts/ttf/Vazirmatn-Bold.ttf" -o app/src/main/assets/fonts/Vazirmatn-Bold.ttf
+          test -s app/src/main/assets/fonts/Vazirmatn-Regular.ttf
+          test -s app/src/main/assets/fonts/Vazirmatn-Bold.ttf
 
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace clean assembleDebug
@@ -103,9 +112,9 @@ jobs:
           test -s "$DEBUG_APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$DEBUG_APK" | tee /tmp/debug-badging.txt
           grep -q "package: name='com.telefonhooshmand.app'" /tmp/debug-badging.txt
-          grep -q "versionCode='2' versionName='1.1.0'" /tmp/debug-badging.txt
+          grep -q "versionCode='3' versionName='1.2.0'" /tmp/debug-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$DEBUG_APK"
-          cp "$DEBUG_APK" dist/TelefonHooshmand-v1.1.0-debug.apk
+          cp "$DEBUG_APK" dist/TelefonHooshmand-v1.2.0-debug.apk
 
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           if [ -f "$RELEASE_APK" ]; then
@@ -138,15 +147,17 @@ jobs:
           test -n "$OIDC_TOKEN"
           test "$OIDC_TOKEN" != "null"
 
-          RELEASE_NOTES_B64="$(printf '%s' 'بهبود ظاهر شماره‌گیر و تجربه کاربری، صفحه اطلاعات سازنده، ورود نامحدود شماره و آماده‌سازی بروزرسانی درون‌برنامه‌ای.' | base64 -w 0)"
+          RELEASE_NOTES_B64="$(printf '%s' 'شماره‌گیر حرفه‌ای با فونت وزیرمتن، تنظیمات و شخصی‌سازی، مخاطبین و علاقه‌مندی‌ها، مرکز پشتیبانی پیام‌محور، اعلان‌ها و سامانه بروزرسانی امن.' | base64 -w 0)"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
 
           curl --fail-with-body --show-error --silent --retry 2 --retry-all-errors --max-time 180 \
             -X POST "https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-ci-release-upload" \
             -H "Authorization: Bearer $OIDC_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
-            -H "x-th-version-name: 1.1.0" \
-            -H "x-th-version-code: 2" \
+            -H "x-th-version-name: 1.2.0" \
+            -H "x-th-version-code: 3" \
             -H "x-th-update-policy: optional" \
             -H "x-th-min-supported-version-code: 1" \
             -H "x-th-release-notes-base64: $RELEASE_NOTES_B64" \
+            -H "x-th-apk-sha256: $APK_SHA256" \
             --data-binary @"$APK"

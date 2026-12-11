@@ -1,22 +1,46 @@
 package com.telefonhooshmand.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.ProgressDialog;
+import android.content.ContentUris;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.ContactsContract;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -25,537 +49,1046 @@ import androidx.core.content.FileProvider;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.UUID;
 
 public class MainActivity extends Activity {
-    private static final int BG = Color.rgb(8, 9, 12);
-    private static final int KEY_TOP = Color.rgb(35, 37, 44);
-    private static final int KEY_BOTTOM = Color.rgb(17, 19, 25);
-    private static final int RED = Color.rgb(255, 38, 53);
-    private static final int MUTED = Color.rgb(137, 143, 154);
     private static final String SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
     private static final String SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
     private static final String APK_BUCKET = "telefon-hooshmand-apks";
+    private static final String SUPPORT_FUNCTION = SUPABASE_URL + "/functions/v1/th-support";
+    private static final String TELEMETRY_FUNCTION = SUPABASE_URL + "/functions/v1/th-app-telemetry";
+    private static final int REQUEST_CONTACTS = 4101;
+    private static final int REQUEST_RESTORE = 4102;
+    private static final int REQUEST_INSTALL_PERMISSION = 4103;
 
+    private SharedPreferences prefs;
+    private Typeface vazir, vazirBold;
     private final StringBuilder enteredNumber = new StringBuilder();
-    private TextView numberDisplay;
-    private TextView hintDisplay;
-    private TextView creatorDisplay;
+    private final ArrayList<JSONObject> contacts = new ArrayList<>();
+    private JSONArray shortcuts = new JSONArray();
+    private TextView numberDisplay, hintDisplay, creatorDisplay;
     private String creatorName = "";
+    private String appDescription = "شماره‌گیر هوشمند با طراحی مشکی و قرمز";
+    private String installId;
+    private String supportToken;
     private File pendingUpdateFile;
-    private boolean updateDialogShown = false;
-    private boolean infoScreenVisible = false;
+    private boolean updateDialogShown;
+    private boolean infoScreenVisible;
+    private boolean lockPromptShown;
+    private String currentPage = "dialer";
+    private ToneGenerator toneGenerator;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        Window window = getWindow();
-        window.setStatusBarColor(BG);
-        window.setNavigationBarColor(BG);
-        window.getDecorView().setSystemUiVisibility(0);
+    private int bg() {
+        if (prefs.getBoolean("light_theme", false)) return Color.rgb(246,247,250);
+        int style = prefs.getInt("background_style", 0);
+        if (style == 1) return Color.rgb(15,17,24);
+        if (style == 2) return Color.rgb(24,9,14);
+        return Color.rgb(8,9,12);
+    }
+    private int surface() { return prefs.getBoolean("light_theme", false) ? Color.WHITE : Color.rgb(23,25,32); }
+    private int surface2() { return prefs.getBoolean("light_theme", false) ? Color.rgb(235,237,242) : Color.rgb(15,17,23); }
+    private int fg() { return prefs.getBoolean("light_theme", false) ? Color.rgb(24,27,34) : Color.WHITE; }
+    private int muted() { return prefs.getBoolean("light_theme", false) ? Color.rgb(103,111,124) : Color.rgb(137,143,154); }
+    private static final int RED = Color.rgb(240,55,72);
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences("telefon_hooshmand", MODE_PRIVATE);
+        try {
+            vazir = Typeface.createFromAsset(getAssets(), "fonts/Vazirmatn-Regular.ttf");
+            vazirBold = Typeface.createFromAsset(getAssets(), "fonts/Vazirmatn-Bold.ttf");
+        } catch (Exception ignored) {
+            vazir = Typeface.create("sans-serif", Typeface.NORMAL);
+            vazirBold = Typeface.create("sans-serif", Typeface.BOLD);
+        }
+        installId = prefs.getString("install_id", "");
+        if (installId.isEmpty()) {
+            installId = UUID.randomUUID().toString();
+            prefs.edit().putString("install_id", installId).apply();
+        }
+        supportToken = prefs.getString("support_token", "");
+        if (supportToken.isEmpty()) {
+            supportToken = randomHex(32);
+            prefs.edit().putString("support_token", supportToken).apply();
+        }
+        Window w = getWindow();
+        w.setStatusBarColor(bg());
+        w.setNavigationBarColor(bg());
+        w.getDecorView().setSystemUiVisibility(0);
         showDialer();
+        loadRemoteSettings();
         loadCreatorName();
-        checkForUpdates();
+        loadShortcuts();
+        recordTelemetry("app_opened", 0, 0, null);
+        if (prefs.getBoolean("auto_updates", true)) checkForUpdates(false);
+        loadAnnouncements();
     }
 
-    @Override
-    protected void onResume() {
+    @Override protected void onResume() {
         super.onResume();
         if (pendingUpdateFile != null && pendingUpdateFile.exists() && canInstallPackages()) {
-            File file = pendingUpdateFile;
+            File f = pendingUpdateFile;
             pendingUpdateFile = null;
-            installApk(file);
+            installApk(f);
+        }
+        if (prefs != null && prefs.getBoolean("biometric_lock", false) && !lockPromptShown) {
+            lockPromptShown = true;
+            showDeviceLock();
         }
     }
 
+    @Override public void onBackPressed() {
+        if (!"dialer".equals(currentPage)) {
+            showDialer();
+        } else if (enteredNumber.length() > 0) {
+            enteredNumber.setLength(0);
+            refreshNumber();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_RESTORE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            restoreBackup(data.getData());
+        }
+        if (requestCode == REQUEST_INSTALL_PERMISSION && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (canInstallPackages() && pendingUpdateFile != null) {
+                File f = pendingUpdateFile;
+                pendingUpdateFile = null;
+                installApk(f);
+            }
+        }
+        if (requestCode == 4104) {
+            lockPromptShown = resultCode == RESULT_OK;
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_CONTACTS) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) showContactsScreen();
+            else toast("برای نمایش مخاطبین، اجازه دسترسی به مخاطبین لازم است.");
+        }
+    }
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private String fontName() { return "Vazirmatn"; }
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setTypeface(bold ? vazirBold : vazir);
+        t.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        t.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        t.setIncludeFontPadding(true);
+        return t;
+    }
+    private GradientDrawable rounded(int color, int stroke, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        if (stroke != 0) d.setStroke(dp(1), stroke);
+        return d;
+    }
+    private GradientDrawable circle(boolean delete) {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{surface(), surface2()});
+        d.setShape(GradientDrawable.OVAL);
+        d.setStroke(dp(1), delete ? RED : (prefs.getBoolean("light_theme", false) ? Color.rgb(220,222,228) : Color.rgb(62,39,45)));
+        return d;
+    }
+    private TextView actionButton(String label, boolean primary, Runnable action) {
+        TextView b = text(label, 14, primary ? Color.WHITE : fg(), true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        b.setBackground(rounded(primary ? RED : surface(), primary ? RED : (prefs.getBoolean("light_theme", false) ? Color.rgb(218,221,228) : Color.rgb(58,62,72)), 14));
+        b.setOnClickListener(v -> action.run());
+        b.setFocusable(true);
+        return b;
+    }
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    private LinearLayout verticalRoot() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setBackgroundColor(bg());
+        root.setPadding(dp(18), dp(14), dp(18), dp(18));
+        return root;
+    }
+    private void addHeader(LinearLayout root, String title) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = actionButton("‹", false, this::showMenuDialog);
+        back.setTextSize(25);
+        row.addView(back, new LinearLayout.LayoutParams(dp(46), dp(44)));
+        TextView heading = text(title, 19, fg(), true);
+        heading.setPadding(dp(12), 0, dp(12), 0);
+        row.addView(heading, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        TextView home = actionButton("شماره‌گیر", false, this::showDialer);
+        home.setTextSize(11);
+        row.addView(home);
+        root.addView(row);
+        View line = new View(this);
+        line.setBackgroundColor(RED);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(54), dp(2));
+        lp.topMargin = dp(8);
+        lp.bottomMargin = dp(10);
+        root.addView(line, lp);
+    }
+    private ScrollView scroll(LinearLayout root) {
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(false);
+        root.addView(s, new LinearLayout.LayoutParams(-1, 0, 1f));
+        return s;
+    }
+    private LinearLayout column(ScrollView scroll) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(0, dp(5), 0, dp(16));
+        scroll.addView(c);
+        return c;
+    }
+    private void addGap(LinearLayout box, int height) {
+        View v = new View(this);
+        box.addView(v, new LinearLayout.LayoutParams(1, dp(height)));
+    }
+    private void addText(LinearLayout box, String value, int size, int color, boolean bold) {
+        TextView t = text(value, size, color, bold);
+        t.setPadding(dp(2), dp(5), dp(2), dp(5));
+        box.addView(t, new LinearLayout.LayoutParams(-1, -2));
+    }
+    private void addButton(LinearLayout box, String label, boolean primary, Runnable action) {
+        TextView b = actionButton(label, primary, action);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(7);
+        p.bottomMargin = dp(4);
+        box.addView(b, p);
+    }
+    private String displayDigits(String s) {
+        int mode = prefs.getInt("digit_style", 0);
+        if (mode == 0) return s.replace('0','۰').replace('1','۱').replace('2','۲').replace('3','۳').replace('4','۴').replace('5','۵').replace('6','۶').replace('7','۷').replace('8','۸').replace('9','۹');
+        if (mode == 1) return s.replace('0','٠').replace('1','١').replace('2','٢').replace('3','٣').replace('4','٤').replace('5','٥').replace('6','٦').replace('7','٧').replace('8','٨').replace('9','٩');
+        return s;
+    }
+    private String asciiDigits(String s) {
+        return s.replace('۰','0').replace('۱','1').replace('۲','2').replace('۳','3').replace('۴','4').replace('۵','5').replace('۶','6').replace('۷','7').replace('۸','8').replace('۹','9')
+                .replace('٠','0').replace('١','1').replace('٢','2').replace('٣','3').replace('٤','4').replace('٥','5').replace('٦','6').replace('٧','7').replace('٨','8').replace('٩','9');
+    }
+
     private void showDialer() {
+        currentPage = "dialer";
         infoScreenVisible = false;
         setContentView(createDialerScreen());
         refreshNumber();
     }
-
     private View createDialerScreen() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(18), dp(12), dp(18), dp(15));
-
+        LinearLayout root = verticalRoot();
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         header.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView menu = new TextView(this);
-        menu.setText("☰");
-        menu.setTextColor(Color.WHITE);
-        menu.setTextSize(25);
-        menu.setGravity(Gravity.CENTER);
-        menu.setBackground(roundBackground(Color.rgb(25, 27, 34), Color.rgb(60, 38, 44), dp(15)));
-        menu.setOnClickListener(v -> showInfoScreen());
+        TextView menu = actionButton("☰", false, this::showMenuDialog);
+        menu.setTextSize(22);
         header.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(46)));
-
         View spacer = new View(this);
         header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
         titleBox.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("تلفن هوشمند");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(19);
-        title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        title.setGravity(Gravity.RIGHT);
+        TextView title = text("تلفن هوشمند", 19, fg(), true);
         titleBox.addView(title);
-
-        TextView version = new TextView(this);
-        version.setText("نسخه " + BuildConfig.VERSION_NAME);
-        version.setTextColor(MUTED);
-        version.setTextSize(10);
-        version.setGravity(Gravity.RIGHT);
+        TextView version = text("نسخه " + BuildConfig.VERSION_NAME, 10, muted(), false);
         titleBox.addView(version);
-        header.addView(titleBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)));
+        header.addView(titleBox);
         root.addView(header);
-
         View accent = new View(this);
-        GradientDrawable accentBg = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.TRANSPARENT, RED, Color.TRANSPARENT});
-        accentBg.setCornerRadius(dp(2));
-        accent.setBackground(accentBg);
-        LinearLayout.LayoutParams accentParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(2));
-        accentParams.topMargin = dp(7);
-        accentParams.bottomMargin = dp(5);
-        root.addView(accent, accentParams);
+        accent.setBackground(rounded(RED, RED, 2));
+        LinearLayout.LayoutParams accentP = new LinearLayout.LayoutParams(-1, dp(2));
+        accentP.topMargin = dp(8);
+        accentP.bottomMargin = dp(5);
+        root.addView(accent, accentP);
 
         LinearLayout displayArea = new LinearLayout(this);
         displayArea.setGravity(Gravity.CENTER);
         displayArea.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams displayParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(90));
-        displayParams.bottomMargin = dp(5);
-        root.addView(displayArea, displayParams);
-
-        numberDisplay = new TextView(this);
-        numberDisplay.setTextColor(Color.WHITE);
-        numberDisplay.setTextSize(38);
-        numberDisplay.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        root.addView(displayArea, new LinearLayout.LayoutParams(-1, dp(94)));
+        numberDisplay = text("", 38, fg(), false);
         numberDisplay.setGravity(Gravity.CENTER);
         numberDisplay.setTextDirection(View.TEXT_DIRECTION_LTR);
         numberDisplay.setSingleLine(true);
         numberDisplay.setHorizontallyScrolling(true);
-        numberDisplay.setPadding(dp(4), 0, dp(4), 0);
-        displayArea.addView(numberDisplay, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(55)));
-
-        hintDisplay = new TextView(this);
-        hintDisplay.setText("شماره را وارد کنید");
-        hintDisplay.setTextColor(MUTED);
-        hintDisplay.setTextSize(11);
+        displayArea.addView(numberDisplay, new LinearLayout.LayoutParams(-1, dp(58)));
+        hintDisplay = text("شماره را وارد کنید", 11, muted(), false);
         hintDisplay.setGravity(Gravity.CENTER);
-        displayArea.addView(hintDisplay, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(22)));
+        displayArea.addView(hintDisplay, new LinearLayout.LayoutParams(-1, dp(22)));
 
         LinearLayout keypad = new LinearLayout(this);
         keypad.setOrientation(LinearLayout.VERTICAL);
         keypad.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        root.addView(keypad, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        String[][] keys = {
-                {"1", "2", "3"},
-                {"4", "5", "6"},
-                {"7", "8", "9"},
-                {"*", "0", "⌫"}
-        };
-
+        root.addView(keypad, new LinearLayout.LayoutParams(-1, 0, 1f));
+        String[][] keys = {{"1","2","3"},{"4","5","6"},{"7","8","9"},{"*","0","⌫"}};
+        int keySize = prefs.getInt("key_size", 70);
         for (int r = 0; r < keys.length; r++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-            if (r < keys.length - 1) rowParams.bottomMargin = dp(5);
-            keypad.addView(row, rowParams);
-
-            for (int c = 0; c < keys[r].length; c++) {
-                final String key = keys[r][c];
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, 0, 1f);
+            if (r < 3) rp.bottomMargin = dp(4);
+            keypad.addView(row, rp);
+            for (int c = 0; c < 3; c++) {
+                String k = keys[r][c];
                 FrameLayout cell = new FrameLayout(this);
-                LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0,
-                        LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-                cellParams.leftMargin = dp(4);
-                cellParams.rightMargin = dp(4);
-                row.addView(cell, cellParams);
-
-                TextView button = createKey(key);
-                FrameLayout.LayoutParams circleParams = new FrameLayout.LayoutParams(
-                        dp(70), dp(70), Gravity.CENTER);
-                cell.addView(button, circleParams);
-                button.setOnClickListener(v -> onKeyPressed(key));
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1f);
+                cp.leftMargin = dp(3); cp.rightMargin = dp(3);
+                row.addView(cell, cp);
+                TextView button = text(k, "⌫".equals(k) ? 24 : 28, "⌫".equals(k) ? RED : fg(), false);
+                button.setGravity(Gravity.CENTER);
+                button.setTextDirection(View.TEXT_DIRECTION_LTR);
+                button.setIncludeFontPadding(false);
+                button.setElevation(dp(3));
+                button.setBackground(circle("⌫".equals(k)));
+                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(keySize), dp(keySize), Gravity.CENTER);
+                cell.addView(button, bp);
+                button.setOnClickListener(v -> onKeyPressed(k));
+                button.setOnLongClickListener(v -> {
+                    if ("⌫".equals(k)) { enteredNumber.setLength(0); refreshNumber(); return true; }
+                    return false;
+                });
             }
         }
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        actions.setGravity(Gravity.CENTER);
+        TextView call = actionButton("تماس عادی", true, this::dialEnteredNumber);
+        actions.addView(call, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        TextView clear = actionButton("پاک‌کردن", false, () -> { enteredNumber.setLength(0); refreshNumber(); });
+        LinearLayout.LayoutParams clearP = new LinearLayout.LayoutParams(dp(112), dp(48));
+        clearP.rightMargin = dp(8);
+        actions.addView(clear, clearP);
+        LinearLayout.LayoutParams actionP = new LinearLayout.LayoutParams(-1, dp(52));
+        actionP.topMargin = dp(8);
+        root.addView(actions, actionP);
         return root;
     }
-
-    private TextView createKey(String digit) {
-        TextView key = new TextView(this);
-        key.setGravity(Gravity.CENTER);
-        key.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
-        key.setTextColor(digit.equals("⌫") ? RED : Color.WHITE);
-        key.setTextSize(digit.equals("⌫") ? 25 : 28);
-        key.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        key.setIncludeFontPadding(false);
-        key.setElevation(dp(4));
-        key.setBackground(circleBackground(digit.equals("⌫")));
-        key.setText(digit);
-        key.setContentDescription(digit.equals("⌫") ? "حذف آخر نویسه" : "عدد " + digit);
-        key.setFocusable(true);
-        return key;
-    }
-
-    private GradientDrawable circleBackground(boolean delete) {
-        GradientDrawable shape = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{KEY_TOP, KEY_BOTTOM});
-        shape.setShape(GradientDrawable.OVAL);
-        shape.setStroke(dp(1), delete ? Color.rgb(145, 30, 43) : Color.rgb(62, 39, 45));
-        return shape;
-    }
-
-    private GradientDrawable roundBackground(int color, int stroke, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(radius);
-        shape.setStroke(dp(1), stroke);
-        return shape;
-    }
-
     private void onKeyPressed(String key) {
-        if (key.equals("⌫")) {
-            if (enteredNumber.length() > 0) {
-                enteredNumber.deleteCharAt(enteredNumber.length() - 1);
-                refreshNumber();
-            }
+        if ("⌫".equals(key)) {
+            if (enteredNumber.length() > 0) enteredNumber.deleteCharAt(enteredNumber.length() - 1);
+            refreshNumber();
             return;
         }
-
         if (!key.matches("[0-9*#]")) return;
         enteredNumber.append(key);
         refreshNumber();
-
-        String value = enteredNumber.toString();
-        if (value.equals("110")) {
-            launchTarget(true);
-        } else if (value.equals("86")) {
-            launchTarget(false);
+        if (prefs.getBoolean("vibration", true)) {
+            try {
+                Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                if (v != null && v.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createOneShot(18, 35));
+                    else v.vibrate(18);
+                }
+            } catch (Exception ignored) {}
         }
+        if (prefs.getBoolean("key_sound", false)) {
+            try {
+                if (toneGenerator == null) toneGenerator = new ToneGenerator(AudioManager.STREAM_DTMF, 35);
+                toneGenerator.startTone(ToneGenerator.TONE_DTMF_0 + (key.charAt(0) >= '0' && key.charAt(0) <= '9' ? key.charAt(0) - '0' : 0), 65);
+            } catch (Exception ignored) {}
+        }
+        String value = enteredNumber.toString();
+        String packageName = findShortcut(value);
+        if (packageName != null) launchTarget(packageName, value);
     }
-
+    private String findShortcut(String code) {
+        for (int i = 0; i < shortcuts.length(); i++) {
+            JSONObject item = shortcuts.optJSONObject(i);
+            if (item != null && item.optBoolean("is_active", true) && code.equals(item.optString("code"))) {
+                String pkg = item.optString("package_name", "");
+                if (isAllowedPackage(pkg)) return pkg;
+            }
+        }
+        if ("110".equals(code)) return "com.gptyar.application";
+        if ("86".equals(code)) return "com.activision.callofduty.shooter";
+        return null;
+    }
+    private boolean isAllowedPackage(String pkg) {
+        return "com.gptyar.application".equals(pkg) || "com.activision.callofduty.shooter".equals(pkg) || "com.garena.game.codm".equals(pkg);
+    }
     private void refreshNumber() {
         if (numberDisplay == null || hintDisplay == null) return;
-        numberDisplay.setText(enteredNumber.toString());
-        int length = enteredNumber.length();
-        float size = Math.max(18f, 38f - Math.max(0, length - 12) * 1.2f);
+        numberDisplay.setText(displayDigits(enteredNumber.toString()));
+        int len = enteredNumber.length();
+        float size = Math.max(17f, 38f - Math.max(0, len - 12) * 1.05f);
         numberDisplay.setTextSize(size);
-        hintDisplay.setVisibility(length == 0 ? View.VISIBLE : View.INVISIBLE);
+        hintDisplay.setVisibility(len == 0 ? View.VISIBLE : View.INVISIBLE);
     }
-
-    private void launchTarget(boolean gptyar) {
-        String packageName = gptyar
-                ? "com.gptyar.application"
-                : "com.activision.callofduty.shooter";
-
+    private void launchTarget(String packageName, String code) {
         PackageManager pm = getPackageManager();
-        Intent launchIntent = pm.getLaunchIntentForPackage(packageName);
-
-        if (launchIntent == null && !gptyar) {
-            launchIntent = pm.getLaunchIntentForPackage("com.garena.game.codm");
+        Intent launch = pm.getLaunchIntentForPackage(packageName);
+        if (launch == null && "com.activision.callofduty.shooter".equals(packageName)) {
+            launch = pm.getLaunchIntentForPackage("com.garena.game.codm");
         }
-
-        if (launchIntent == null) {
-            String appName = gptyar ? "GPTYAR" : "Call of Duty: Mobile";
-            Toast.makeText(this, appName + " نصب نیست یا پیدا نشد.", Toast.LENGTH_LONG).show();
+        if (launch == null) {
+            toast("برنامه مقصد نصب نیست یا در این دستگاه در دسترس نیست.");
             enteredNumber.setLength(0);
             refreshNumber();
             return;
         }
-
+        addHistory(code, "اجرای برنامه");
         enteredNumber.setLength(0);
         refreshNumber();
+        try { startActivity(launch); }
+        catch (Exception e) { toast("باز کردن برنامه ناموفق بود."); }
+    }
+    private void dialEnteredNumber() {
+        String number = asciiDigits(enteredNumber.toString()).trim();
+        if (number.isEmpty()) { toast("ابتدا شماره را وارد کنید."); return; }
+        addHistory(number, "بازکردن شماره‌گیر تلفن");
         try {
-            startActivity(launchIntent);
-        } catch (Exception e) {
-            Toast.makeText(this, "باز کردن برنامه ناموفق بود.", Toast.LENGTH_LONG).show();
-        }
+            Intent intent = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)));
+            startActivity(intent);
+        } catch (Exception e) { toast("برنامه تماس دستگاه در دسترس نیست."); }
+    }
+    private void addHistory(String value, String action) {
+        try {
+            JSONArray a = new JSONArray(prefs.getString("history", "[]"));
+            JSONArray next = new JSONArray();
+            JSONObject row = new JSONObject();
+            row.put("value", value); row.put("action", action); row.put("at", System.currentTimeMillis());
+            next.put(row);
+            for (int i = 0; i < a.length() && i < 99; i++) next.put(a.getJSONObject(i));
+            prefs.edit().putString("history", next.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+    private void showMenuDialog() {
+        String[] options = {"تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی"};
+        new AlertDialog.Builder(this).setTitle("تلفن هوشمند").setItems(options, (d, which) -> {
+            switch (which) {
+                case 0: showSettingsScreen(); break;
+                case 1: showInfoScreen(); break;
+                case 2: openContacts(); break;
+                case 3: showFavoritesScreen(); break;
+                case 4: showHistoryScreen(); break;
+                case 5: showSupportScreen(); break;
+                case 6: showAnnouncementsScreen(); break;
+                case 7: checkForUpdates(true); break;
+            }
+        }).show();
     }
 
     private void showInfoScreen() {
+        currentPage = "about";
         infoScreenVisible = true;
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(22), dp(18), dp(22), dp(18));
-
-        TextView back = new TextView(this);
-        back.setText("بازگشت  ←");
-        back.setTextColor(Color.WHITE);
-        back.setTextSize(16);
-        back.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        back.setPadding(0, 0, 0, dp(16));
-        back.setOnClickListener(v -> showDialer());
-        root.addView(back, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
-
-        View accent = new View(this);
-        accent.setBackground(roundBackground(RED, RED, dp(2)));
-        root.addView(accent, new LinearLayout.LayoutParams(dp(54), dp(3)));
-
-        TextView heading = new TextView(this);
-        heading.setText("درباره برنامه");
-        heading.setTextColor(Color.WHITE);
-        heading.setTextSize(23);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.setGravity(Gravity.RIGHT);
-        LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(66));
-        headingParams.topMargin = dp(20);
-        root.addView(heading, headingParams);
-
-        TextView label = new TextView(this);
-        label.setText("سازنده");
-        label.setTextColor(MUTED);
-        label.setTextSize(13);
-        label.setGravity(Gravity.RIGHT);
-        root.addView(label);
-
-        creatorDisplay = new TextView(this);
-        creatorDisplay.setText(creatorName.isEmpty() ? "در حال دریافت اطلاعات..." : creatorName);
-        creatorDisplay.setTextColor(Color.WHITE);
-        creatorDisplay.setTextSize(19);
-        creatorDisplay.setTypeface(Typeface.DEFAULT_BOLD);
-        creatorDisplay.setGravity(Gravity.RIGHT);
-        LinearLayout.LayoutParams creatorParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(55));
-        root.addView(creatorDisplay, creatorParams);
-
-        TextView message = new TextView(this);
-        message.setText("امکانات این بخش در حال توسعه است و به زودی منتشر خواهد شد.");
-        message.setTextColor(MUTED);
-        message.setTextSize(15);
-        message.setGravity(Gravity.RIGHT);
-        message.setLineSpacing(dp(7), 1f);
-        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        messageParams.topMargin = dp(14);
-        root.addView(message, messageParams);
-
-        TextView version = new TextView(this);
-        version.setText("تلفن هوشمند  •  نسخه " + BuildConfig.VERSION_NAME);
-        version.setTextColor(Color.rgb(90, 94, 103));
-        version.setTextSize(11);
-        version.setGravity(Gravity.RIGHT);
-        LinearLayout.LayoutParams versionParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(version, versionParams);
-
+        LinearLayout root = verticalRoot();
+        addHeader(root, "درباره برنامه");
+        ScrollView sc = scroll(root);
+        LinearLayout c = column(sc);
+        addText(c, "تلفن هوشمند", 25, fg(), true);
+        addText(c, "نسخه " + BuildConfig.VERSION_NAME + "  ·  کد " + BuildConfig.VERSION_CODE, 12, muted(), false);
+        addGap(c, 12);
+        addText(c, "سازنده", 12, muted(), false);
+        creatorDisplay = text(creatorName.isEmpty() ? "در حال دریافت اطلاعات..." : creatorName, 19, fg(), true);
+        c.addView(creatorDisplay, new LinearLayout.LayoutParams(-1, dp(48)));
+        addText(c, appDescription, 14, fg(), false);
+        addText(c, "امکانات این بخش در حال توسعه است و به‌زودی منتشر خواهد شد.", 13, muted(), false);
+        addButton(c, "مشاهده اطلاعیه‌ها", false, this::showAnnouncementsScreen);
         setContentView(root);
     }
 
-    private void loadCreatorName() {
-        new Thread(() -> {
-            try {
-                String url = SUPABASE_URL
-                        + "/rest/v1/th_app_settings?select=creator_first_name,creator_last_name&id=eq.1";
-                JSONArray rows = requestJsonArray(url);
-                if (rows.length() > 0) {
-                    JSONObject row = rows.getJSONObject(0);
-                    String first = row.optString("creator_first_name", "").trim();
-                    String last = row.optString("creator_last_name", "").trim();
-                    creatorName = (first + " " + last).trim();
+    private void showSettingsScreen() {
+        currentPage = "settings";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "تنظیمات");
+        ScrollView sc = scroll(root);
+        LinearLayout c = column(sc);
+        addText(c, "ظاهر و تجربه کاربری", 16, fg(), true);
+        addSwitch(c, "حالت روشن", "تغییر بین تم روشن و مشکی", "light_theme", false, v -> showSettingsScreen());
+        addSwitch(c, "لرزش کلیدها", "بازخورد لمسی هنگام لمس اعداد", "vibration", true, v -> {});
+        addSwitch(c, "صدای کلیدها", "پخش صدای کوتاه هنگام شماره‌گیری", "key_sound", false, v -> {});
+        addSwitch(c, "دانلود بروزرسانی فقط با Wi-Fi", "برای کنترل مصرف اینترنت", "wifi_only", false, v -> {});
+        addSwitch(c, "بررسی خودکار بروزرسانی", "بررسی نسخه جدید هنگام اجرای برنامه", "auto_updates", true, v -> {});
+        addSwitch(c, "کانال آزمایشی Beta", "دریافت نسخه‌های آزمایشی در صورت انتشار", "beta_channel", false, v -> {});
+        addSwitch(c, "قفل با امنیت دستگاه", "استفاده از اثر انگشت، چهره یا PIN دستگاه", "biometric_lock", false, v -> {
+            if (v) {
+                KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+                if (Build.VERSION.SDK_INT >= 23 && km != null && !km.isDeviceSecure()) {
+                    prefs.edit().putBoolean("biometric_lock", false).apply();
+                    toast("ابتدا قفل صفحه دستگاه را فعال کنید.");
+                    showSettingsScreen();
                 }
-                runOnUiThread(() -> {
-                    if (creatorDisplay != null && infoScreenVisible) {
-                        creatorDisplay.setText(creatorName.isEmpty() ? "نام سازنده ثبت نشده است" : creatorName);
-                    }
-                });
-            } catch (Exception ignored) {
-                runOnUiThread(() -> {
-                    if (creatorDisplay != null && infoScreenVisible) {
-                        creatorDisplay.setText("نام سازنده در دسترس نیست");
-                    }
-                });
             }
-        }).start();
-    }
-
-    private void checkForUpdates() {
-        new Thread(() -> {
-            try {
-                String url = SUPABASE_URL
-                        + "/rest/v1/th_app_releases?select=version_name,version_code,release_notes,update_policy,apk_object_path,min_supported_version_code"
-                        + "&is_published=eq.true&order=version_code.desc&limit=1";
-                JSONArray rows = requestJsonArray(url);
-                if (rows.length() == 0) return;
-
-                JSONObject release = rows.getJSONObject(0);
-                int latestCode = release.optInt("version_code", 0);
-                if (latestCode <= BuildConfig.VERSION_CODE) return;
-
-                String versionName = release.optString("version_name", "نسخه جدید");
-                String notes = release.optString("release_notes", "");
-                String policy = release.optString("update_policy", "optional");
-                String objectPath = release.optString("apk_object_path", "");
-
-                runOnUiThread(() -> showUpdateDialog(versionName, notes, policy, objectPath));
-            } catch (Exception ignored) {
-                // Update checks are best-effort; the dialer remains usable offline.
+        });
+        addSwitch(c, "نمایش اعلان‌ها", "نمایش اطلاعیه‌های منتشرشده در سامانه", "announcements_enabled", true, v -> {});
+        addGap(c, 12);
+        addText(c, "اندازه کلیدهای شماره‌گیر", 15, fg(), true);
+        SeekBar size = new SeekBar(this);
+        size.setMax(24); size.setProgress(prefs.getInt("key_size",70)-58);
+        c.addView(size, new LinearLayout.LayoutParams(-1, dp(42)));
+        TextView sizeLabel = text(prefs.getInt("key_size",70)+" dp", 12, muted(), false);
+        c.addView(sizeLabel);
+        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s,int p,boolean user) { sizeLabel.setText((p+58)+" dp"); }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) { prefs.edit().putInt("key_size",s.getProgress()+58).apply(); toast("اندازه کلیدها ذخیره شد."); }
+        });
+        addButton(c, "تغییر نوع ارقام", false, () -> {
+            int mode = (prefs.getInt("digit_style",0)+1)%3;
+            prefs.edit().putInt("digit_style",mode).apply();
+            toast(mode==0?"ارقام فارسی":mode==1?"ارقام عربی":"ارقام انگلیسی");
+            showSettingsScreen();
+        });
+        addButton(c, "تغییر سبک پس‌زمینه", false, () -> {
+            int mode=(prefs.getInt("background_style",0)+1)%3;
+            prefs.edit().putInt("background_style",mode).apply();
+            toast("سبک پس‌زمینه ذخیره شد.");
+            showSettingsScreen();
+        });
+        addGap(c, 12);
+        addText(c, "ارتباط و پشتیبانی", 16, fg(), true);
+        addButton(c, "ارسال پیام به مدیر / مرکز پشتیبانی", true, this::showSupportScreen);
+        addButton(c, "راه ارتباطی پشتیبانی", false, () -> {
+            String email = prefs.getString("support_email", "");
+            if (email.isEmpty()) toast("راه ارتباطی در سامانه ثبت نشده است.");
+            else {
+                Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(email)));
+                try { startActivity(i); } catch (Exception e) { toast("برنامه ایمیل در دسترس نیست."); }
             }
-        }).start();
+        });
+        addGap(c, 12);
+        addText(c, "نگهداری برنامه", 16, fg(), true);
+        addButton(c, "بررسی بروزرسانی برنامه", false, () -> checkForUpdates(true));
+        addButton(c, "پشتیبان‌گیری از تنظیمات", false, this::createBackup);
+        addButton(c, "بازیابی تنظیمات", false, this::chooseBackup);
+        addButton(c, "اطلاعات برنامه و سازنده", false, this::showInfoScreen);
+        addText(c, "برای انتخاب سیم‌کارت، برنامه تماس پیش‌فرض دستگاه باز می‌شود و انتخاب‌گر سیم‌کارت آن دستگاه را مدیریت می‌کند.", 11, muted(), false);
+        setContentView(root);
+    }
+    private void addSwitch(LinearLayout box, String title, String subtitle, String key, boolean def, java.util.function.Consumer<Boolean> changed) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        row.setBackground(rounded(surface2(), 0, 12));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.addView(text(title, 13, fg(), true));
+        labels.addView(text(subtitle, 10, muted(), false));
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch sw = new Switch(this);
+        sw.setButtonTintList(null);
+        sw.setChecked(prefs.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((button, checked) -> {
+            prefs.edit().putBoolean(key, checked).apply();
+            changed.accept(checked);
+        });
+        row.addView(sw);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(6);
+        box.addView(row, p);
     }
 
-    private JSONArray requestJsonArray(String address) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-        connection.setRequestMethod("GET");
-        connection.setConnectTimeout(12000);
-        connection.setReadTimeout(12000);
-        connection.setRequestProperty("apikey", SUPABASE_KEY);
-        connection.setRequestProperty("Accept", "application/json");
-        int status = connection.getResponseCode();
-        InputStream input = status >= 200 && status < 300
-                ? connection.getInputStream() : connection.getErrorStream();
-        byte[] bytes = readAll(input);
-        connection.disconnect();
-        if (status < 200 || status >= 300) throw new IllegalStateException("HTTP " + status);
-        return new JSONArray(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+    private void openContacts() {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQUEST_CONTACTS);
+        } else showContactsScreen();
     }
-
-    private void showUpdateDialog(String versionName, String notes, String policy, String objectPath) {
-        if (isFinishing() || updateDialogShown || objectPath.isEmpty()) return;
-        updateDialogShown = true;
-        boolean mandatory = "mandatory".equalsIgnoreCase(policy);
-        String message = "نسخه " + versionName + " منتشر شده است.";
-        if (!notes.trim().isEmpty()) message += "\n\n" + notes;
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle(mandatory ? "بروزرسانی ضروری" : "بروزرسانی جدید")
-                .setMessage(message)
-                .setPositiveButton("دانلود و نصب", (dialog, which) -> downloadAndInstall(objectPath));
-        if (!mandatory) {
-            builder.setNegativeButton("بعداً", (dialog, which) -> updateDialogShown = false);
+    private void showContactsScreen() {
+        currentPage = "contacts";
+        contacts.clear();
+        try (Cursor cursor = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER},
+                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
+            if (cursor != null) while (cursor.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("name", cursor.getString(0));
+                o.put("number", asciiDigits(cursor.getString(1)));
+                contacts.add(o);
+            }
+        } catch (Exception e) { toast("خواندن مخاطبین انجام نشد."); }
+        LinearLayout root = verticalRoot();
+        addHeader(root, "مخاطبین");
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("جست‌وجوی نام یا شماره");
+        search.setTextColor(fg()); search.setHintTextColor(muted()); search.setTypeface(vazir);
+        search.setBackground(rounded(surface(), muted(), 12));
+        search.setPadding(dp(12), dp(8), dp(12), dp(8));
+        root.addView(search, new LinearLayout.LayoutParams(-1, dp(48)));
+        ScrollView sc = scroll(root);
+        LinearLayout list = column(sc);
+        renderContacts(list, "");
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int st,int count,int after) {}
+            public void onTextChanged(CharSequence s,int st,int before,int count) { renderContacts(list,s.toString()); }
+            public void afterTextChanged(Editable e) {}
+        });
+        setContentView(root);
+    }
+    private void renderContacts(LinearLayout list, String query) {
+        list.removeAllViews();
+        String q = query.toLowerCase(Locale.ROOT);
+        int count=0;
+        for (JSONObject o: contacts) {
+            String name=o.optString("name",""), number=o.optString("number","");
+            if (!name.toLowerCase(Locale.ROOT).contains(q) && !number.contains(asciiDigits(q))) continue;
+            LinearLayout row=new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10),dp(10),dp(10),dp(10)); row.setBackground(rounded(surface2(),0,12));
+            LinearLayout labels=new LinearLayout(this); labels.setOrientation(LinearLayout.VERTICAL);
+            labels.addView(text(name,14,fg(),true)); labels.addView(text(displayDigits(number),12,muted(),false));
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1f));
+            TextView fav=actionButton("☆",false,()->toggleFavorite(name,number));
+            fav.setTextSize(20); row.addView(fav,new LinearLayout.LayoutParams(dp(48),dp(42)));
+            row.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(name)
+                    .setItems(new String[]{"قرار دادن در شماره‌گیر","بازکردن برنامه تماس"},(d,w)->{
+                        enteredNumber.setLength(0); enteredNumber.append(number);
+                        if(w==0){showDialer();} else dialEnteredNumber();
+                    }).show());
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.topMargin=dp(6); list.addView(row,p);
+            count++;
         }
-        AlertDialog dialog = builder.create();
-        dialog.setCancelable(!mandatory);
-        dialog.setCanceledOnTouchOutside(!mandatory);
-        dialog.show();
+        if(count==0) addText(list,"مخاطبی پیدا نشد.",13,muted(),false);
+    }
+    private JSONArray favorites() {
+        try { return new JSONArray(prefs.getString("favorites","[]")); } catch(Exception e){ return new JSONArray(); }
+    }
+    private void toggleFavorite(String name,String number) {
+        JSONArray old=favorites(), next=new JSONArray(); boolean found=false;
+        for(int i=0;i<old.length();i++){
+            JSONObject o=old.optJSONObject(i);
+            if(o!=null && number.equals(o.optString("number"))) found=true; else if(o!=null) next.put(o);
+        }
+        if(!found){JSONObject o=new JSONObject();try{o.put("name",name);o.put("number",number);next.put(o);}catch(Exception ignored){}}
+        prefs.edit().putString("favorites",next.toString()).apply();
+        toast(found?"از علاقه‌مندی‌ها حذف شد.":"به علاقه‌مندی‌ها افزوده شد.");
+    }
+    private void showFavoritesScreen() {
+        currentPage="favorites";
+        LinearLayout root=verticalRoot(); addHeader(root,"علاقه‌مندی‌ها");
+        ScrollView sc=scroll(root); LinearLayout list=column(sc);
+        JSONArray a=favorites();
+        if(a.length()==0) addText(list,"هنوز مخاطبی به علاقه‌مندی‌ها اضافه نشده است.",13,muted(),false);
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i); if(o==null) continue;
+            String name=o.optString("name",""), number=o.optString("number","");
+            addButton(list,name+"  ·  "+displayDigits(number),false,()->{
+                enteredNumber.setLength(0);enteredNumber.append(number);showDialer();
+            });
+            addButton(list,"حذف "+name,false,()->{toggleFavorite(name,number);showFavoritesScreen();});
+        }
+        setContentView(root);
+    }
+    private void showHistoryScreen() {
+        currentPage="history";
+        LinearLayout root=verticalRoot(); addHeader(root,"سوابق شماره‌گیری");
+        ScrollView sc=scroll(root); LinearLayout list=column(sc);
+        try{
+            JSONArray a=new JSONArray(prefs.getString("history","[]"));
+            if(a.length()==0)addText(list,"هنوز شماره‌ای از برنامه باز نشده است.",13,muted(),false);
+            for(int i=0;i<a.length();i++){
+                JSONObject o=a.optJSONObject(i); if(o==null)continue;
+                String value=o.optString("value",""), action=o.optString("action","");
+                addButton(list,displayDigits(value)+"  ·  "+action,false,()->{enteredNumber.setLength(0);enteredNumber.append(value);showDialer();});
+            }
+        }catch(Exception ignored){}
+        addButton(list,"پاک‌کردن سوابق",false,()->new AlertDialog.Builder(this).setMessage("سوابق شماره‌گیری پاک شود؟").setPositiveButton("پاک شود",(d,w)->{prefs.edit().remove("history").apply();showHistoryScreen();}).setNegativeButton("انصراف",null).show());
+        addText(list,"این فهرست فقط شماره‌هایی را نگه می‌دارد که از داخل این برنامه وارد یا به برنامه تماس منتقل شده‌اند؛ گزارش کامل تماس‌های سیستم نیست.",10,muted(),false);
+        setContentView(root);
     }
 
-    private void downloadAndInstall(String objectPath) {
-        ProgressDialog progress = new ProgressDialog(this);
-        progress.setMessage("در حال دریافت بروزرسانی...");
-        progress.setCancelable(false);
-        progress.show();
+    private void showSupportScreen() {
+        currentPage="support";
+        LinearLayout root=verticalRoot(); addHeader(root,"مرکز پشتیبانی");
+        ScrollView sc=scroll(root); LinearLayout c=column(sc);
+        addText(c,"پیام مستقیم به مدیر",18,fg(),true);
+        addText(c,"پیام شما به‌صورت خصوصی در سامانه ثبت می‌شود و پاسخ مدیر در همین بخش نمایش داده خواهد شد.",11,muted(),false);
+        EditText subject=new EditText(this); subject.setSingleLine(true); subject.setHint("موضوع درخواست"); subject.setTypeface(vazir); subject.setTextColor(fg()); subject.setHintTextColor(muted()); subject.setBackground(rounded(surface(),muted(),12)); subject.setPadding(dp(12),dp(8),dp(12),dp(8));
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,dp(48));sp.topMargin=dp(8);c.addView(subject,sp);
+        EditText message=new EditText(this); message.setHint("متن پیام خود را بنویسید..."); message.setTypeface(vazir); message.setTextColor(fg()); message.setHintTextColor(muted()); message.setGravity(Gravity.TOP|Gravity.RIGHT); message.setMinLines(3); message.setPadding(dp(12),dp(10),dp(12),dp(10)); message.setBackground(rounded(surface(),muted(),12));
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,dp(118));mp.topMargin=dp(8);c.addView(message,mp);
+        addButton(c,"ارسال پیام به مدیر",true,()->createSupportTicket(subject.getText().toString(),message.getText().toString()));
+        addGap(c,12); addText(c,"درخواست‌های قبلی",16,fg(),true);
+        TextView status=text("در حال دریافت پیام‌ها...",11,muted(),false);c.addView(status);
+        LinearLayout tickets=new LinearLayout(this);tickets.setOrientation(LinearLayout.VERTICAL);c.addView(tickets);
+        addButton(c,"بروزرسانی فهرست پیام‌ها",false,()->loadSupportTickets(tickets,status));
+        setContentView(root);
+        loadSupportTickets(tickets,status);
+    }
+    private JSONObject supportPayload(String action) throws Exception {
+        JSONObject o=new JSONObject();o.put("action",action);o.put("installation_id",installId);o.put("access_token",supportToken);return o;
+    }
+    private JSONObject postJson(String endpoint, JSONObject body) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(endpoint).openConnection();
+        c.setRequestMethod("POST");c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setDoOutput(true);
+        c.setRequestProperty("apikey",SUPABASE_KEY);c.setRequestProperty("Content-Type","application/json; charset=utf-8");
+        byte[] bytes=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+        int status=c.getResponseCode();
+        InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
+        JSONObject result=new JSONObject(new String(readAll(in),java.nio.charset.StandardCharsets.UTF_8));
+        c.disconnect();
+        if(status<200||status>=300)throw new IllegalStateException(result.optString("error","خطای ارتباط با سرور"));
+        return result;
+    }
+    private void createSupportTicket(String subject,String message) {
+        if(subject.trim().isEmpty()||message.trim().isEmpty()){toast("موضوع و متن پیام را کامل وارد کنید.");return;}
+        new Thread(()->{
+            try{
+                JSONObject p=supportPayload("create");p.put("subject",subject.trim());p.put("message",message.trim());
+                JSONObject result=postJson(SUPPORT_FUNCTION,p);
+                runOnUiThread(()->{toast("پیام شما برای مدیر ارسال شد.");showSupportScreen();});
+            }catch(Exception e){runOnUiThread(()->toast("ارسال پیام انجام نشد: "+e.getMessage()));}
+        }).start();
+    }
+    private void loadSupportTickets(LinearLayout list,TextView status) {
+        new Thread(()->{
+            try{
+                JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
+                JSONArray rows=result.optJSONArray("tickets"); if(rows==null)rows=new JSONArray();
+                JSONArray finalRows=rows;
+                runOnUiThread(()->{
+                    list.removeAllViews();status.setText(finalRows.length()+" درخواست ثبت‌شده");
+                    if(finalRows.length()==0)addText(list,"هنوز درخواستی ثبت نکرده‌اید.",12,muted(),false);
+                    for(int i=0;i<finalRows.length();i++){
+                        JSONObject t=finalRows.optJSONObject(i);if(t==null)continue;
+                        String id=t.optString("id"), title=t.optString("subject"), state=t.optString("status");
+                        addButton(list,title+"  ·  "+supportStatus(state),false,()->showSupportConversation(id,title));
+                    }
+                });
+            }catch(Exception e){runOnUiThread(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
+        }).start();
+    }
+    private String supportStatus(String s){if("answered".equals(s))return "پاسخ داده شده";if("in_progress".equals(s))return "در حال بررسی";if("closed".equals(s))return "بسته شده";return "در انتظار پاسخ";}
+    private void showSupportConversation(String ticketId,String title) {
+        new Thread(()->{
+            try{
+                JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
+                JSONArray rows=result.optJSONArray("tickets");JSONObject selected=null;
+                if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null&&ticketId.equals(t.optString("id"))){selected=t;break;}}
+                JSONObject finalSelected=selected;
+                runOnUiThread(()->renderSupportConversation(ticketId,title,finalSelected));
+            }catch(Exception e){runOnUiThread(()->toast("گفت‌وگو دریافت نشد."));}
+        }).start();
+    }
+    private void renderSupportConversation(String ticketId,String title,JSONObject ticket) {
+        if(ticket==null){toast("درخواست پیدا نشد.");return;}
+        currentPage="support_thread";
+        LinearLayout root=verticalRoot();addHeader(root,title);
+        ScrollView sc=scroll(root);LinearLayout c=column(sc);
+        JSONArray messages=ticket.optJSONArray("messages");
+        if(messages!=null)for(int i=0;i<messages.length();i++){
+            JSONObject m=messages.optJSONObject(i);if(m==null)continue;
+            String who="admin".equals(m.optString("sender_role"))?"پاسخ مدیر":"پیام شما";
+            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(9),dp(12),dp(9));card.setBackground(rounded(surface2(),0,12));
+            card.addView(text(who,11,RED,true));card.addView(text(m.optString("message",""),13,fg(),false));
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);c.addView(card,p);
+        }
+        EditText reply=new EditText(this);reply.setHint("پاسخ شما...");reply.setTypeface(vazir);reply.setTextColor(fg());reply.setHintTextColor(muted());reply.setMinLines(2);reply.setGravity(Gravity.TOP|Gravity.RIGHT);reply.setBackground(rounded(surface(),muted(),12));reply.setPadding(dp(12),dp(10),dp(12),dp(10));
+        c.addView(reply,new LinearLayout.LayoutParams(-1,dp(90)));
+        addButton(c,"ارسال پاسخ",true,()->sendSupportReply(ticketId,reply.getText().toString()));
+        if("closed".equals(ticket.optString("status")))addText(c,"این درخواست بسته شده است.",11,muted(),false);
+        setContentView(root);
+    }
+    private void sendSupportReply(String ticketId,String message) {
+        if(message.trim().isEmpty()){toast("متن پاسخ را وارد کنید.");return;}
+        new Thread(()->{
+            try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
+            catch(Exception e){runOnUiThread(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
+        }).start();
+    }
 
-        new Thread(() -> {
-            File target = null;
-            Exception failure = null;
-            try {
-                String[] parts = objectPath.split("/");
-                StringBuilder encoded = new StringBuilder();
-                for (String part : parts) {
-                    if (encoded.length() > 0) encoded.append("/");
-                    encoded.append(Uri.encode(part));
-                }
-                URL url = new URL(SUPABASE_URL + "/storage/v1/object/public/"
-                        + APK_BUCKET + "/" + encoded);
-                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-                connection.setConnectTimeout(20000);
-                connection.setReadTimeout(60000);
-                connection.setRequestMethod("GET");
-                int status = connection.getResponseCode();
-                if (status < 200 || status >= 300) throw new IllegalStateException("HTTP " + status);
+    private void showAnnouncementsScreen() {
+        currentPage="announcements";
+        LinearLayout root=verticalRoot();addHeader(root,"اعلان‌ها");
+        ScrollView sc=scroll(root);LinearLayout c=column(sc);
+        addText(c,"اطلاعیه‌های رسمی تلفن هوشمند",16,fg(),true);
+        setContentView(root);
+        new Thread(()->{
+            try{
+                JSONArray a=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,published_at&is_published=eq.true&order=published_at.desc&limit=30");
+                runOnUiThread(()->{
+                    c.removeAllViews();
+                    if(a.length()==0)addText(c,"اطلاعیه‌ای منتشر نشده است.",12,muted(),false);
+                    for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(10),dp(12),dp(10));card.setBackground(rounded(surface2(),0,12));card.addView(text(o.optString("title"),15,fg(),true));card.addView(text(o.optString("body"),12,muted(),false));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(7);c.addView(card,p);}
+                });
+            }catch(Exception e){runOnUiThread(()->addText(c,"دریافت اطلاعیه‌ها ناموفق بود.",12,muted(),false));}
+        }).start();
+    }
 
-                File dir = new File(getExternalFilesDir(null), "updates");
-                if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Cannot create update directory");
-                target = new File(dir, "telefon-hooshmand-update.apk");
-                try (InputStream input = connection.getInputStream();
-                     FileOutputStream output = new FileOutputStream(target)) {
-                    byte[] buffer = new byte[8192];
-                    int count;
-                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-                    output.flush();
-                }
-                connection.disconnect();
-                if (target.length() < 1024) throw new IllegalStateException("Downloaded APK is too small");
-            } catch (Exception e) {
-                failure = e;
+    private void createBackup() {
+        try{
+            JSONObject backup=new JSONObject();
+            for(String key:prefs.getAll().keySet()){
+                Object value=prefs.getAll().get(key);
+                if(value instanceof String||value instanceof Boolean||value instanceof Integer||value instanceof Long)backup.put(key,value);
             }
+            File dir=new File(getExternalFilesDir(null),"backups");if(!dir.exists())dir.mkdirs();
+            File file=new File(dir,"telefon-hooshmand-settings.json");
+            try(FileOutputStream out=new FileOutputStream(file)){out.write(backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",file);
+            Intent share=new Intent(Intent.ACTION_SEND);share.setType("application/json");share.putExtra(Intent.EXTRA_STREAM,uri);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share,"پشتیبان‌گیری از تنظیمات"));
+        }catch(Exception e){toast("تهیه نسخه پشتیبان ناموفق بود.");}
+    }
+    private void chooseBackup() {
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);
+        try{startActivityForResult(i,REQUEST_RESTORE);}catch(Exception e){toast("انتخاب فایل پشتیبان ممکن نیست.");}
+    }
+    private void restoreBackup(Uri uri) {
+        try(InputStream in=getContentResolver().openInputStream(uri)){
+            JSONObject b=new JSONObject(new String(readAll(in),java.nio.charset.StandardCharsets.UTF_8));
+            Iterator<String> keys=b.keys();SharedPreferences.Editor ed=prefs.edit();
+            while(keys.hasNext()){
+                String k=keys.next();Object v=b.get(k);
+                if(v instanceof String)ed.putString(k,(String)v);
+                else if(v instanceof Boolean)ed.putBoolean(k,(Boolean)v);
+                else if(v instanceof Integer)ed.putInt(k,(Integer)v);
+                else if(v instanceof Long)ed.putLong(k,(Long)v);
+            }
+            ed.apply();toast("تنظیمات بازیابی شد.");showSettingsScreen();
+        }catch(Exception e){toast("فایل پشتیبان معتبر نیست.");}
+    }
+    private void showDeviceLock() {
+        KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+        if(Build.VERSION.SDK_INT>=23&&km!=null&&km.isDeviceSecure()){
+            Intent i=km.createConfirmDeviceCredentialIntent("قفل تلفن هوشمند","برای ورود، هویت خود را تأیید کنید.");
+            if(i!=null)startActivityForResult(i,4104);
+        }else lockPromptShown=false;
+    }
 
-            File downloaded = target;
-            Exception error = failure;
-            runOnUiThread(() -> {
-                if (progress.isShowing()) progress.dismiss();
-                if (error != null || downloaded == null) {
-                    updateDialogShown = false;
-                    Toast.makeText(this, "دریافت بروزرسانی ناموفق بود.", Toast.LENGTH_LONG).show();
-                    return;
+    private void loadRemoteSettings() {
+        new Thread(()->{
+            try{
+                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description,support_email,maintenance_mode,maintenance_message,support_enabled,feature_flags&id=eq.1");
+                if(rows.length()>0){
+                    JSONObject o=rows.getJSONObject(0);
+                    String first=o.optString("creator_first_name","").trim(),last=o.optString("creator_last_name","").trim();
+                    creatorName=(first+" "+last).trim();appDescription=o.optString("app_description",appDescription);
+                    prefs.edit().putString("support_email",o.optString("support_email","")).apply();
+                    if(o.optBoolean("maintenance_mode",false)){
+                        String m=o.optString("maintenance_message","برنامه موقتاً در حال بروزرسانی است.");
+                        runOnUiThread(()->new AlertDialog.Builder(this).setTitle("اطلاعیه سامانه").setMessage(m).setPositiveButton("متوجه شدم",null).show());
+                    }
                 }
-                pendingUpdateFile = downloaded;
-                if (!canInstallPackages()) {
-                    new AlertDialog.Builder(this)
-                            .setTitle("اجازه نصب برنامه")
-                            .setMessage("برای نصب بروزرسانی، اجازه نصب برنامه از این منبع را فعال کنید.")
-                            .setPositiveButton("تنظیمات", (d, w) -> {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                            Uri.parse("package:" + getPackageName()));
-                                    startActivity(intent);
-                                }
-                            })
-                            .setNegativeButton("انصراف", (d, w) -> updateDialogShown = false)
-                            .show();
-                } else {
-                    pendingUpdateFile = null;
-                    installApk(downloaded);
+            }catch(Exception ignored){}
+        }).start();
+    }
+    private void loadCreatorName() {
+        new Thread(()->{
+            try{
+                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description&id=eq.1");
+                if(rows.length()>0){JSONObject o=rows.getJSONObject(0);creatorName=(o.optString("creator_first_name","")+" "+o.optString("creator_last_name","")).trim();appDescription=o.optString("app_description",appDescription);}
+                runOnUiThread(()->{if(creatorDisplay!=null&&infoScreenVisible)creatorDisplay.setText(creatorName.isEmpty()?"نام سازنده ثبت نشده است":creatorName);});
+            }catch(Exception ignored){}
+        }).start();
+    }
+    private void loadShortcuts() {
+        new Thread(()->{
+            try{
+                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_shortcuts?select=code,package_name,display_name,is_active&is_active=eq.true&order=sort_order.asc");
+                if(rows.length()>0)shortcuts=rows;
+            }catch(Exception ignored){}
+        }).start();
+    }
+    private void loadAnnouncements() {
+        if(!prefs.getBoolean("announcements_enabled",true))return;
+        new Thread(()->{
+            try{
+                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,target_channel,min_version_code,max_version_code&is_published=eq.true&order=published_at.desc&limit=20");
+                String seen=prefs.getString("seen_announcements","");
+                for(int i=0;i<rows.length();i++){
+                    JSONObject o=rows.optJSONObject(i);if(o==null)continue;
+                    String channel=o.optString("target_channel","all");
+                    if(!"all".equals(channel)&&!("beta".equals(channel)&&prefs.getBoolean("beta_channel",false))&&!("stable".equals(channel)&&!prefs.getBoolean("beta_channel",false)))continue;
+                    if(BuildConfig.VERSION_CODE<o.optInt("min_version_code",1))continue;
+                    int max=o.optInt("max_version_code",0);if(max>0&&BuildConfig.VERSION_CODE>max)continue;
+                    String id=o.optString("id");if(seen.contains(id))continue;
+                    prefs.edit().putString("seen_announcements",seen+"|"+id).apply();
+                    String title=o.optString("title"),body=o.optString("body");
+                    runOnUiThread(()->new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("متوجه شدم",null).show());
+                    break;
                 }
+            }catch(Exception ignored){}
+        }).start();
+    }
+
+    private void checkForUpdates(boolean manual) {
+        if(prefs.getBoolean("wifi_only",false)&&!isWifiConnected()){
+            if(manual)toast("برای بررسی بروزرسانی، به Wi-Fi متصل شوید.");
+            return;
+        }
+        new Thread(()->{
+            try{
+                String channel=prefs.getBoolean("beta_channel",false)?"beta":"stable";
+                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_releases?select=version_name,version_code,release_notes,update_policy,apk_object_path,min_supported_version_code,rollout_percent,channel,apk_sha256&is_published=eq.true&order=version_code.desc&limit=30");
+                JSONObject candidate=null;
+                int bucket=Math.floorMod(installId.hashCode(),100);
+                for(int i=0;i<rows.length();i++){
+                    JSONObject r=rows.optJSONObject(i);if(r==null)continue;
+                    if(!channel.equals(r.optString("channel","stable")))continue;
+                    int code=r.optInt("version_code",0);
+                    if(code<=BuildConfig.VERSION_CODE)continue;
+                    if(bucket>=r.optInt("rollout_percent",100)&&BuildConfig.VERSION_CODE>=r.optInt("min_supported_version_code",1))continue;
+                    candidate=r;break;
+                }
+                if(candidate==null){if(manual)runOnUiThread(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
+                JSONObject selected=candidate;
+                recordTelemetry("update_available",BuildConfig.VERSION_CODE,selected.optInt("version_code"),null);
+                runOnUiThread(()->showUpdateDialog(selected));
+            }catch(Exception e){if(manual)runOnUiThread(()->toast("بررسی بروزرسانی انجام نشد. اتصال اینترنت را بررسی کنید."));}
+        }).start();
+    }
+    private boolean isWifiConnected() {
+        try{
+            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            if(cm==null)return false;
+            Network n=cm.getActiveNetwork();if(n==null)return false;
+            NetworkCapabilities c=cm.getNetworkCapabilities(n);
+            return c!=null&&c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        }catch(Exception e){return false;}
+    }
+    private void showUpdateDialog(JSONObject release) {
+        if(isFinishing()||updateDialogShown)return;
+        updateDialogShown=true;
+        String version=release.optString("version_name","نسخه جدید");
+        String notes=release.optString("release_notes","");
+        boolean mandatory="mandatory".equalsIgnoreCase(release.optString("update_policy","optional"))
+                || BuildConfig.VERSION_CODE<release.optInt("min_supported_version_code",1);
+        String msg="نسخه "+version+" منتشر شده است.";
+        if(!notes.trim().isEmpty())msg+="\n\n"+notes;
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(mandatory?"بروزرسانی ضروری":"بروزرسانی جدید").setMessage(msg)
+                .setPositiveButton("دانلود و نصب",(d,w)->downloadAndInstall(release));
+        if(!mandatory)b.setNegativeButton("بعداً",(d,w)->updateDialogShown=false);
+        AlertDialog dialog=b.create();dialog.setCancelable(!mandatory);dialog.setCanceledOnTouchOutside(!mandatory);dialog.show();
+    }
+    private void downloadAndInstall(JSONObject release) {
+        if(prefs.getBoolean("wifi_only",false)&&!isWifiConnected()){toast("دانلود فقط از طریق Wi-Fi فعال است.");updateDialogShown=false;return;}
+        String objectPath=release.optString("apk_object_path","");
+        if(objectPath.isEmpty()){toast("مسیر فایل بروزرسانی معتبر نیست.");updateDialogShown=false;return;}
+        recordTelemetry("download_started",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
+        ProgressDialog progress=new ProgressDialog(this);progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMessage("در حال دریافت بروزرسانی...");progress.setMax(100);progress.setCancelable(false);progress.show();
+        new Thread(()->{
+            File target=null;Exception failure=null;
+            try{
+                StringBuilder encoded=new StringBuilder();for(String part:objectPath.split("/")){if(encoded.length()>0)encoded.append("/");encoded.append(Uri.encode(part));}
+                URL url=new URL(SUPABASE_URL+"/storage/v1/object/public/"+APK_BUCKET+"/"+encoded);
+                HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(20000);c.setReadTimeout(90000);
+                File dir=new File(getExternalFilesDir(null),"updates");if(!dir.exists()&&!dir.mkdirs())throw new IllegalStateException("ساخت پوشه بروزرسانی ناموفق بود.");
+                File part=new File(dir,"telefon-hooshmand-update.apk.part");
+                String previousPath=prefs.getString("update_part_path","");
+                if(!objectPath.equals(previousPath)){if(part.exists())part.delete();prefs.edit().putString("update_part_path",objectPath).apply();}
+                long existing=part.exists()?part.length():0;
+                if(existing>0)c.setRequestProperty("Range","bytes="+existing+"-");
+                int status=c.getResponseCode();boolean append=status==206;
+                if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
+                if(!append)existing=0;
+                long total=c.getContentLengthLong()+existing;
+                try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,append)){
+                    byte[] buf=new byte[16384];int n;long done=existing;
+                    while((n=in.read(buf))!=-1){out.write(buf,0,n);done+=n;
+                        if(total>0){int pct=(int)(done*100/total);runOnUiThread(()->progress.setProgress(pct));}
+                    }out.flush();
+                }finally{c.disconnect();}
+                target=new File(dir,"telefon-hooshmand-update.apk");
+                if(target.exists())target.delete();
+                prefs.edit().remove("update_part_path").apply();
+                if(!part.renameTo(target))throw new IllegalStateException("ذخیره فایل بروزرسانی ناموفق بود.");
+                if(target.length()<1024)throw new IllegalStateException("فایل دریافتی ناقص است.");
+                String expected=release.optString("apk_sha256","");
+                if(!expected.isEmpty()&&!expected.equalsIgnoreCase(fileSha256(target)))throw new IllegalStateException("صحت فایل بروزرسانی تأیید نشد.");
+                verifyApk(target,release.optInt("version_code",0));
+            }catch(Exception e){failure=e;}
+            File downloaded=target;Exception error=failure;
+            runOnUiThread(()->{
+                if(progress.isShowing())progress.dismiss();
+                if(error!=null||downloaded==null){updateDialogShown=false;recordTelemetry("update_failed",BuildConfig.VERSION_CODE,release.optInt("version_code"),error==null?null:error.getClass().getSimpleName());toast("دریافت یا بررسی فایل بروزرسانی ناموفق بود: "+(error==null?"خطای نامشخص":error.getMessage()));return;}
+                recordTelemetry("download_completed",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
+                pendingUpdateFile=downloaded;
+                if(!canInstallPackages()){
+                    new AlertDialog.Builder(this).setTitle("اجازه نصب برنامه").setMessage("برای نصب بروزرسانی، اجازه نصب برنامه از این منبع را فعال کنید.")
+                            .setPositiveButton("تنظیمات",(d,w)->{if(Build.VERSION.SDK_INT>=26){Intent i=new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName()));startActivityForResult(i,REQUEST_INSTALL_PERMISSION);}})
+                            .setNegativeButton("انصراف",(d,w)->{pendingUpdateFile=null;updateDialogShown=false;}).show();
+                }else{pendingUpdateFile=null;installApk(downloaded);}
             });
         }).start();
     }
-
-    private boolean canInstallPackages() {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls();
+    private void verifyApk(File file,int expectedVersion) throws Exception {
+        int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+        PackageInfo archive=getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(),flags);
+        if(archive==null||!getPackageName().equals(archive.packageName))throw new IllegalStateException("فایل متعلق به برنامه تلفن هوشمند نیست.");
+        long version=Build.VERSION.SDK_INT>=28?archive.getLongVersionCode():archive.versionCode;
+        if(expectedVersion>0&&version!=expectedVersion)throw new IllegalStateException("شماره نسخه فایل با اطلاعات سامانه مطابقت ندارد.");
+        PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),flags);
+        Signature[] a=signatures(archive),b=signatures(installed);
+        if(a.length==0||b.length==0||!java.util.Arrays.equals(a[0].toByteArray(),b[0].toByteArray()))
+            throw new IllegalStateException("امضای APK با نسخه نصب‌شده یکسان نیست.");
     }
-
+    private Signature[] signatures(PackageInfo info) {
+        if(Build.VERSION.SDK_INT>=28&&info.signingInfo!=null)return info.signingInfo.getApkContentsSigners();
+        return info.signatures==null?new Signature[0]:info.signatures;
+    }
+    private String fileSha256(File file) throws Exception {
+        MessageDigest md=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new java.io.FileInputStream(file)){byte[] b=new byte[16384];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}
+        StringBuilder s=new StringBuilder();for(byte b:md.digest())s.append(String.format(Locale.US,"%02x",b));return s.toString();
+    }
+    private boolean canInstallPackages(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
     private void installApk(File apk) {
-        try {
-            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-        } catch (Exception e) {
-            updateDialogShown = false;
-            Toast.makeText(this, "باز کردن نصب‌کننده اندروید ناموفق بود.", Toast.LENGTH_LONG).show();
-        }
+        try{
+            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",apk);
+            Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);
+            recordTelemetry("install_opened",BuildConfig.VERSION_CODE,0,null);
+        }catch(Exception e){updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
     }
-
+    private void recordTelemetry(String event,int from,int to,String diagnostic) {
+        new Thread(()->{
+            try{
+                JSONObject o=new JSONObject();o.put("installation_id",installId);o.put("app_version_code",BuildConfig.VERSION_CODE);
+                o.put("app_version_name",BuildConfig.VERSION_NAME);o.put("android_sdk",Build.VERSION.SDK_INT);
+                o.put("channel",prefs.getBoolean("beta_channel",false)?"beta":"stable");
+                if(event!=null&&!event.isEmpty()){o.put("event_type",event);o.put("from_version_code",from);o.put("to_version_code",to);}
+                if(diagnostic!=null){JSONObject d=new JSONObject();d.put("error_code",diagnostic);d.put("message","خطای عمومی بروزرسانی");o.put("diagnostic",d);}
+                postJson(TELEMETRY_FUNCTION,o);
+            }catch(Exception ignored){}
+        }).start();
+    }
+    private JSONArray requestJsonArray(String address) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
+        c.setRequestMethod("GET");c.setConnectTimeout(12000);c.setReadTimeout(18000);
+        c.setRequestProperty("apikey",SUPABASE_KEY);c.setRequestProperty("Accept","application/json");
+        int status=c.getResponseCode();InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
+        byte[] bytes=readAll(in);c.disconnect();
+        if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
+        return new JSONArray(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+    }
     private byte[] readAll(InputStream input) throws Exception {
-        try (InputStream in = input; java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-            return out.toByteArray();
+        try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return out.toByteArray();
         }
     }
-
-    private int dp(float value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    private String randomHex(int bytes) {
+        byte[] b=new byte[bytes];new SecureRandom().nextBytes(b);StringBuilder s=new StringBuilder();
+        for(byte v:b)s.append(String.format(Locale.US,"%02x",v));return s.toString();
     }
 }
