@@ -2,7 +2,16 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "https://efibfevyiepkwpnobaro.supabase.co";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const APP_PUBLISHABLE_KEY = "sb_publishable_zbEGYX6DGhjFRqf6FWiIWQ_IdYj84nW";
+const PUBLISHABLE_KEYS = (() => {
+  try {
+    return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}") as Record<string, string>;
+  } catch {
+    return {} as Record<string, string>;
+  }
+})();
+const APP_PUBLISHABLE_KEY = PUBLISHABLE_KEYS["default"] ?? "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
+const LEGACY_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const APP_CLIENT_KEYS = new Set([APP_PUBLISHABLE_KEY, LEGACY_ANON_KEY].filter(Boolean));
 const ROOM_TTL_MS = 10 * 60 * 1000;
 const ACTIVE_TTL_MS = 20 * 60 * 1000;
 
@@ -83,7 +92,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!SERVICE_ROLE_KEY) return json({ error: "server_configuration_error" }, 500);
-  if (req.headers.get("apikey") !== APP_PUBLISHABLE_KEY) return json({ error: "invalid_client_key" }, 401);
+  const suppliedClientKey = req.headers.get("apikey") ?? "";
+  if (!APP_CLIENT_KEYS.has(suppliedClientKey)) return json({ error: "invalid_client_key" }, 401);
 
   try {
     const body = await req.json();
