@@ -35,14 +35,18 @@ async function loadLatestRelease(){
  if(!response.ok)throw new Error("دریافت اطلاعات نسخه از سامانه ناموفق بود (HTTP "+response.status+").");
  const rows=await response.json(),release=rows&&rows[0];
  if(!release||!release.apk_object_path)throw new Error("هنوز نسخه پایدار قابل دانلودی منتشر نشده است.");
+ if(release.channel!=="stable"||!Number.isInteger(release.version_code)||release.version_code<1||!/^releases\/[0-9]+\/[A-Za-z0-9._-]+\.apk$/.test(release.apk_object_path)||! /^[0-9a-f]{64}$/i.test(release.apk_sha256||""))throw new Error("اطلاعات نسخه رسمی معتبر نیست.");
  const encodedPath=release.apk_object_path.split("/").map(encodeURIComponent).join("/");
  const fileUrl=SUPABASE_URL+"/storage/v1/object/public/"+BUCKET+"/"+encodedPath;
+ const check=await fetch(fileUrl,{method:"HEAD",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+ if(!check.ok||Number(check.headers.get("content-length")||0)<1024)throw new Error("فایل نسخه رسمی در دسترس نیست.");
  document.getElementById("version").textContent="نسخه "+release.version_name;
  document.getElementById("versionCode").textContent="کد ساخت "+release.version_code;
  document.getElementById("channel").textContent=release.channel==="beta"?"کانال آزمایشی":"کانال پایدار";
  document.getElementById("notes").textContent=release.release_notes||"آخرین نسخه رسمی تلفن هوشمند.";
  downloadLink.href=fileUrl;downloadLink.download="TelefonHooshmand-v"+release.version_name+".apk";downloadLink.setAttribute("aria-disabled","false");
- document.getElementById("checksum").textContent=release.apk_sha256?"SHA-256: "+release.apk_sha256:"شناسه نسخه: "+release.version_code;
+ document.getElementById("checksum").textContent="SHA-256: "+release.apk_sha256;
+ if(release.published_at){const d=new Date(release.published_at);if(!Number.isNaN(d.getTime()))document.getElementById("versionCode").textContent+=" · "+d.toLocaleDateString("fa-IR");}
  releaseBox.style.display="block";statusBox.textContent="آخرین نسخه رسمی آماده دریافت است.";
  if(new URLSearchParams(location.search).get("direct")==="1")location.assign(fileUrl);
 }
