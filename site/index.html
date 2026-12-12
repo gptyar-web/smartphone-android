@@ -718,9 +718,9 @@
       if (page === "shortcuts") loadShortcuts();
       if (page === "announcements") loadAnnouncementsAdmin();
       if (supportPollTimer) { clearInterval(supportPollTimer); supportPollTimer = null; }
-      if (page === "support") {
+      if (page === "support" && currentUser) {
         loadSupportTickets();
-        supportPollTimer = window.setInterval(() => { if (currentPage === "support") loadSupportTickets(); }, 18000);
+        supportPollTimer = window.setInterval(() => { if (currentUser && currentPage === "support") loadSupportTickets(); }, 18000);
       }
       if (page === "analytics") loadAnalytics();
       if (page === "publish") loadReleaseDrafts();
@@ -977,13 +977,25 @@
       $("loginForm").requestSubmit();
     });
 
+    function clearSessionUI(){
+      if(supportPollTimer){clearInterval(supportPollTimer);supportPollTimer=null;}
+      currentUser=null;currentRole="viewer";currentMfaRequired=false;
+      pendingLoginFactorId=null;pendingLoginChallengeId=null;
+      selectedSupportTicket=null;supportTickets=[];currentPage="overview";
+      for(const id of ["supportList","supportMessages","adminsList","activityList","releaseTable","overviewReleases","versionDistribution","diagnosticsList","shortcutTable","announcementList","draftList","createdUsername","createdPassword"]){
+        const el=$(id);if(el)el.replaceChildren();
+      }
+      for(const id of ["password","username","bootstrapCode","mfaLoginCode","supportReply"]){const el=$(id);if(el)el.value="";}
+      setVisible("credentials",false);setVisible("mfaLoginBox",false);
+      $("loginForm").classList.remove("hidden");
+      setVisible("appShell",false);setVisible("loginView",true);
+      setConnection(false);
+    }
     $("logoutBtn").addEventListener("click",async() => {
-      await db.auth.signOut();
-      currentUser = null;
-      setVisible("appShell",false);
-      setVisible("loginView",true);
-      $("password").value = "";
-      toast("با موفقیت از حساب خارج شدی.");
+      clearSessionUI();
+      const {error}=await db.auth.signOut();
+      if(error)toast("خروج از نشست سرور ناموفق بود. دوباره تلاش کنید.","error");
+      else toast("با موفقیت از حساب خارج شدی.");
     });
 
     document.querySelectorAll(".nav-link").forEach(button => button.addEventListener("click",() => showPage(button.dataset.page)));
@@ -1182,8 +1194,8 @@
     $("cancelShortcutEditBtn").addEventListener("click",resetShortcutForm);
     $("shortcutForm").addEventListener("submit",async e=>{
       e.preventDefault();clearNotice("shortcutMsg");
-      const id=$("shortcutId").value,code=$("shortcutCode").value.trim(),pkg=$("shortcutPackage").value,name=$("shortcutName").value.trim(),sort=Number($("shortcutSortOrder").value||10);
-      if(!/^[0-9*#]{1,12}$/.test(code)||!name||!Number.isInteger(sort)||sort<0)return notice("shortcutMsg","کد، نام یا ترتیب نمایش معتبر نیست.","error");
+      const id=$("shortcutId").value,code=$("shortcutCode").value.trim().replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-0x6f0)).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-0x660)),pkg=$("shortcutPackage").value,name=$("shortcutName").value.trim(),sort=Number($("shortcutSortOrder").value||10);
+      if(!/^[0-9*#]{1,12}$/.test(code)||/^(1395|1(?:0[0-9]|1[1-9]|2[0-7]))$/.test(code)||!["com.gptyar.application","com.activision.callofduty.shooter","com.garena.game.codm"].includes(pkg)||!name||name.length>120||!Number.isInteger(sort)||sort<0)return notice("shortcutMsg","کد، نام یا ترتیب نمایش معتبر نیست.","error");
       busy("saveShortcutBtn",true,"در حال ذخیره...");
       try{
         const payload={code,package_name:pkg,display_name:name,sort_order:sort,updated_at:new Date().toISOString()};
@@ -1289,7 +1301,7 @@
         const [inst,active,events,errors,versions,tickets]=await Promise.all([
           db.from("th_app_installations").select("install_id",{count:"exact",head:true}),
           db.from("th_app_installations").select("install_id",{count:"exact",head:true}).gte("last_seen_at",new Date(Date.now()-30*86400000).toISOString()),
-          db.from("th_app_update_events").select("id",{count:"exact",head:true}),
+          db.from("th_app_update_events").select("id",{count:"exact",head:true}).eq("event_type","download_completed"),
           db.from("th_app_diagnostics").select("id",{count:"exact",head:true}),
           db.from("th_app_installations").select("app_version_code,app_version_name").limit(5000),
           db.from("th_support_tickets").select("id",{count:"exact",head:true})
@@ -1299,7 +1311,7 @@
         $("analyticsUpdates").textContent=faNumber(events.count||0);$("analyticsErrors").textContent=faNumber(errors.count||0);
         $("statInstalls").textContent=faNumber(inst.count||0);$("statUpdates").textContent=faNumber(events.count||0);
         $("statSupport").textContent=faNumber(tickets.count||0);
-        const counts={};(versions.data||[]).forEach(v=>{const key=(v.app_version_name||"نامشخص")+" (کد "+v.app_version_code+")";counts[key]=(counts[key]||0)+1;});
+        const counts=Object.create(null);(versions.data||[]).forEach(v=>{const key=(v.app_version_name||"نامشخص")+" (کد "+v.app_version_code+")";counts[key]=(counts[key]||0)+1;});
         const list=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
         $("versionDistribution").innerHTML=list.length?list.map(([name,count])=>'<div class="quick-row"><span class="quick-label">'+escapeHtml(name)+'</span><strong class="quick-value">'+faNumber(count)+'</strong></div>').join(""):'<div class="empty-state">هنوز نصب ثبت نشده است.</div>';
         const {data:diag}=await db.from("th_app_diagnostics").select("error_code,message,app_version_code,created_at").order("created_at",{ascending:false}).limit(30);
@@ -1311,7 +1323,12 @@
         const {data,error}=await db.from("th_app_installations").select("install_id,app_version_code,app_version_name,android_sdk,channel,first_seen_at,last_seen_at").limit(5000);
         if(error)throw error;
         const header=["install_id","app_version_code","app_version_name","android_sdk","channel","first_seen_at","last_seen_at"];
-        const rows=(data||[]).map(x=>header.map(k=>JSON.stringify(x[k]??"")).join(","));
+        const csvCell=value=>{
+          let cell=String(value??"");
+          if(/^[\s\uFEFF]*[=+\-@\t\r\n]/.test(cell))cell="'"+cell;
+          return '"'+cell.replace(/"/g,'""')+'"';
+        };
+        const rows=(data||[]).map(x=>header.map(k=>csvCell(x[k])).join(","));
         const csv=[header.join(","),...rows].join("\r\n");
         const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
         const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="telefon-hooshmand-installations.csv";a.click();URL.revokeObjectURL(url);
