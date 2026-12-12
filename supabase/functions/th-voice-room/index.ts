@@ -14,6 +14,16 @@ const LEGACY_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const APP_CLIENT_KEYS = new Set([APP_PUBLISHABLE_KEY, LEGACY_ANON_KEY].filter(Boolean));
 const ROOM_TTL_MS = 10 * 60 * 1000;
 const ACTIVE_TTL_MS = 20 * 60 * 1000;
+// Open Relay's published static-auth secret is the free shared TURN fallback.
+// Override TURN_SHARED_SECRET and TURN_URLS if a dedicated TURN provider is configured.
+const TURN_SHARED_SECRET = Deno.env.get("TURN_SHARED_SECRET") ?? "openrelayprojectsecret";
+const TURN_URLS = (Deno.env.get("TURN_URLS") ??
+  "turn:staticauth.openrelay.metered.ca:80?transport=udp," +
+  "turn:staticauth.openrelay.metered.ca:80?transport=tcp," +
+  "turn:staticauth.openrelay.metered.ca:443?transport=tcp," +
+  "turns:staticauth.openrelay.metered.ca:443?transport=tcp")
+  .split(",").map((value) => value.trim()).filter(Boolean);
+const TURN_TTL_SECONDS = 60 * 60;
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
@@ -50,6 +60,18 @@ async function sha256(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (item) => item.toString(16).padStart(2, "0")).join("");
+}
+
+async function createTurnCredential(username: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(TURN_SHARED_SECRET),
+    { name: "HMAC", hash: "SHA-1" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username));
+  return btoa(String.fromCharCode(...new Uint8Array(signature)));
 }
 
 async function dbRequest(path: string, method = "GET", body?: unknown, prefer?: string) {
@@ -98,7 +120,7 @@ Deno.serve(async (req: Request) => {
   try {
     const body = await req.json();
     const action = String(body?.action ?? "");
-    if (!["create", "join", "heartbeat", "leave"].includes(action)) {
+    if (!["create", "join", "ice", "heartbeat", "leave"].includes(action)) {
       return json({ error: "invalid_action" }, 400);
     }
 
@@ -209,6 +231,22 @@ Deno.serve(async (req: Request) => {
       return json({ error: "invalid_room_credentials" }, 403);
     }
     if (room.closed_at) return json({ error: "room_closed" }, 410);
+    if (Date.parse(room.expires_at) <= Date.now()) return json({ error: "room_expired" }, 410);
+
+    if (action === "ice") {
+      const expiresAt = Math.floor(Date.now() / 1000) + TURN_TTL_SECONDS;
+      const username = String(expiresAt) + ":" + roomId;
+      const credential = await createTurnCredential(username);
+      return json({
+        success: true,
+        turn_provider: "metered-openrelay",
+        expires_at: new Date(expiresAt * 1000).toISOString(),
+        ice_servers: [
+          { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+          { urls: TURN_URLS, username, credential },
+        ],
+      });
+    }
 
     if (action === "heartbeat") {
       const expiresAt = new Date(Date.now() + ACTIVE_TTL_MS).toISOString();

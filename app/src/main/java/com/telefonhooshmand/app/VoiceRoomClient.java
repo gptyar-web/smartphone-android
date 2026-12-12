@@ -1,8 +1,12 @@
 package com.telefonhooshmand.app;
 
 import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -12,6 +16,7 @@ import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.webrtc.AudioSource;
 import org.webrtc.AudioTrack;
@@ -68,7 +73,21 @@ public final class VoiceRoomClient {
     private AudioSource audioSource;
     private AudioTrack localAudio;
     private AudioManager audioManager;
+    private final List<PeerConnection.IceServer> configuredIceServers = new ArrayList<>();
     private final List<IceCandidate> pendingIce = new ArrayList<>();
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_GAIN && peer != null) {
+            try { peer.setAudioPlayout(true); } catch (Exception ignored) {}
+        }
+    };
+    private Object audioFocusRequest;
+    private AudioDeviceInfo previousCommunicationDevice;
+    private boolean communicationDeviceChanged;
+    private boolean audioFocusGranted;
+    private boolean audioManagerConfigured;
+    private int previousAudioMode = AudioManager.MODE_NORMAL;
+    private boolean previousSpeakerphoneOn;
+    private boolean previousMicrophoneMute;
     private String roomId = "";
     private String roomCode = "";
     private String roomSecret = "";
@@ -144,6 +163,7 @@ public final class VoiceRoomClient {
                 roomSecret = result.getString("room_secret");
                 participantToken = result.getString("participant_token");
                 host = true;
+                fetchIceServers();
                 topic = "realtime:voice-" + roomSecret;
                 main.post(() -> listener.onRoomCreated(roomCode));
                 main.postDelayed(roomHeartbeat, 60000);
@@ -169,6 +189,7 @@ public final class VoiceRoomClient {
                 participantToken = result.getString("participant_token");
                 roomCode = code;
                 host = false;
+                fetchIceServers();
                 topic = "realtime:voice-" + roomSecret;
                 main.postDelayed(roomHeartbeat, 60000);
                 connectRealtime();
@@ -209,6 +230,55 @@ public final class VoiceRoomClient {
             int count;
             while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
             return new String(output.toByteArray(), "UTF-8");
+        }
+    }
+
+    private void fetchIceServers() {
+        List<PeerConnection.IceServer> resolved = new ArrayList<>();
+        try {
+            JSONObject request = new JSONObject();
+            request.put("action", "ice");
+            request.put("room_id", roomId);
+            request.put("participant_token", participantToken);
+            JSONObject response = postFunction(request);
+            JSONArray servers = response.optJSONArray("ice_servers");
+            if (servers != null) {
+                for (int i = 0; i < servers.length(); i++) {
+                    JSONObject server = servers.optJSONObject(i);
+                    if (server == null) continue;
+                    String username = server.optString("username", "");
+                    String credential = server.optString("credential", "");
+                    JSONArray urls = server.optJSONArray("urls");
+                    if (urls != null) {
+                        for (int j = 0; j < urls.length(); j++) {
+                            String url = urls.optString(j, "");
+                            if (url.isEmpty()) continue;
+                            PeerConnection.IceServer.Builder builder = PeerConnection.IceServer.builder(url);
+                            if (!username.isEmpty()) builder.setUsername(username);
+                            if (!credential.isEmpty()) builder.setPassword(credential);
+                            resolved.add(builder.createIceServer());
+                        }
+                    } else {
+                        String url = server.optString("urls", "");
+                        if (!url.isEmpty()) {
+                            PeerConnection.IceServer.Builder builder = PeerConnection.IceServer.builder(url);
+                            if (!username.isEmpty()) builder.setUsername(username);
+                            if (!credential.isEmpty()) builder.setPassword(credential);
+                            resolved.add(builder.createIceServer());
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        configuredIceServers.clear();
+        if (resolved.isEmpty()) {
+            configuredIceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            configuredIceServers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
+            notifyStatus("در حال آماده‌سازی مسیر مستقیم صدا...");
+        } else {
+            configuredIceServers.addAll(resolved);
+            notifyStatus("مسیرهای ارتباط صوتی آماده شدند؛ در حال اتصال...");
         }
     }
 
@@ -381,6 +451,7 @@ public final class VoiceRoomClient {
     private void ensurePeerConnection() {
         if (peer != null) return;
         try {
+            configureAudioRoute();
             synchronized (VoiceRoomClient.class) {
                 if (!factoryInitialized) {
                     PeerConnectionFactory.initialize(
@@ -394,9 +465,12 @@ public final class VoiceRoomClient {
             localAudio = factory.createAudioTrack("TH_AUDIO_TRACK", audioSource);
             localAudio.setEnabled(micEnabled);
 
-            List<PeerConnection.IceServer> iceServers = new ArrayList<>();
-            iceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
-            iceServers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
+            List<PeerConnection.IceServer> iceServers = configuredIceServers.isEmpty()
+                    ? new ArrayList<>() : new ArrayList<>(configuredIceServers);
+            if (iceServers.isEmpty()) {
+                iceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+                iceServers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
+            }
             PeerConnection.RTCConfiguration configuration = new PeerConnection.RTCConfiguration(iceServers);
             configuration.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
             peer = factory.createPeerConnection(configuration, new PeerConnection.Observer() {
@@ -409,7 +483,7 @@ public final class VoiceRoomClient {
                             main.post(() -> listener.onCallConnected());
                         }
                     } else if (state == PeerConnection.IceConnectionState.FAILED) {
-                        notifyError("اتصال مستقیم برقرار نشد. هر دو گوشی را به یک نقطه اتصال متصل کنید.");
+                        notifyError("ارتباط صوتی برقرار نشد؛ اینترنت یا دسترسی شبکه به سرور واسط TURN را بررسی کنید.");
                     } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
                         notifyStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
                     }
@@ -426,22 +500,131 @@ public final class VoiceRoomClient {
                     } catch (Exception ignored) {}
                 }
                 @Override public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
-                @Override public void onAddStream(org.webrtc.MediaStream stream) {}
+                @Override public void onAddStream(org.webrtc.MediaStream stream) {
+                    if (stream != null && stream.audioTracks != null) {
+                        for (AudioTrack track : stream.audioTracks) enableRemoteAudioTrack(track);
+                    }
+                }
                 @Override public void onRemoveStream(org.webrtc.MediaStream stream) {}
                 @Override public void onDataChannel(org.webrtc.DataChannel channel) {}
                 @Override public void onRenegotiationNeeded() {}
-                @Override public void onAddTrack(org.webrtc.RtpReceiver receiver, org.webrtc.MediaStream[] streams) {}
+                @Override public void onAddTrack(org.webrtc.RtpReceiver receiver, org.webrtc.MediaStream[] streams) {
+                    try {
+                        org.webrtc.MediaStreamTrack track = receiver == null ? null : receiver.track();
+                        if (track instanceof AudioTrack) enableRemoteAudioTrack((AudioTrack) track);
+                    } catch (Exception ignored) {}
+                }
             });
             if (peer == null) throw new IllegalStateException("peer_connection_create_failed");
+            peer.setAudioPlayout(true);
+            peer.setAudioRecording(true);
             peer.addTrack(localAudio, Collections.singletonList("TH_AUDIO_STREAM"));
-            audioManager = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
-            if (audioManager != null) {
-                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                audioManager.setSpeakerphoneOn(true);
-            }
         } catch (Exception e) {
+            try { if (peer != null) { peer.close(); peer.dispose(); } } catch (Exception ignored) {}
+            peer = null;
+            try { if (localAudio != null) localAudio.dispose(); } catch (Exception ignored) {}
+            localAudio = null;
+            try { if (audioSource != null) audioSource.dispose(); } catch (Exception ignored) {}
+            audioSource = null;
+            try { if (factory != null) factory.dispose(); } catch (Exception ignored) {}
+            factory = null;
+            restoreAudioRoute();
             notifyError("راه‌اندازی صدای زنده ناموفق بود. مجوز میکروفون و سازگاری دستگاه را بررسی کنید.");
         }
+    }
+
+    private void enableRemoteAudioTrack(AudioTrack track) {
+        if (track == null) return;
+        try {
+            track.setEnabled(true);
+            track.setVolume(1.0);
+            notifyStatus("ترک صدای طرف مقابل دریافت شد.");
+        } catch (Exception ignored) {}
+    }
+
+    private void configureAudioRoute() {
+        try {
+            audioManager = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) return;
+            previousAudioMode = audioManager.getMode();
+            previousSpeakerphoneOn = audioManager.isSpeakerphoneOn();
+            previousMicrophoneMute = audioManager.isMicrophoneMute();
+            audioManagerConfigured = true;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attributes = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attributes)
+                        .setOnAudioFocusChangeListener(audioFocusListener)
+                        .setAcceptsDelayedFocusGain(false)
+                        .build();
+                audioFocusRequest = request;
+                audioFocusGranted = audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            } else {
+                audioFocusGranted = audioManager.requestAudioFocus(
+                        audioFocusListener,
+                        AudioManager.STREAM_VOICE_CALL,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            }
+
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            audioManager.setMicrophoneMute(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                previousCommunicationDevice = audioManager.getCommunicationDevice();
+                for (AudioDeviceInfo device : audioManager.getAvailableCommunicationDevices()) {
+                    if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                        communicationDeviceChanged = audioManager.setCommunicationDevice(device);
+                        break;
+                    }
+                }
+            }
+            if (!communicationDeviceChanged) audioManager.setSpeakerphoneOn(true);
+        } catch (Exception ignored) {
+            try {
+                if (audioManager != null) {
+                    audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                    audioManager.setSpeakerphoneOn(true);
+                }
+            } catch (Exception ignoredAgain) {}
+        }
+    }
+
+    private void restoreAudioRoute() {
+        if (audioManager == null || !audioManagerConfigured) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && communicationDeviceChanged) {
+                boolean restored = false;
+                if (previousCommunicationDevice != null) {
+                    for (AudioDeviceInfo device : audioManager.getAvailableCommunicationDevices()) {
+                        if (device.getId() == previousCommunicationDevice.getId()) {
+                            restored = audioManager.setCommunicationDevice(device);
+                            break;
+                        }
+                    }
+                }
+                if (!restored) audioManager.clearCommunicationDevice();
+            } else {
+                audioManager.setSpeakerphoneOn(previousSpeakerphoneOn);
+            }
+            audioManager.setMicrophoneMute(previousMicrophoneMute);
+            audioManager.setMode(previousAudioMode);
+        } catch (Exception ignored) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest((AudioFocusRequest) audioFocusRequest);
+            } else if (audioFocusGranted) {
+                audioManager.abandonAudioFocus(audioFocusListener);
+            }
+        } catch (Exception ignored) {}
+        audioFocusRequest = null;
+        audioFocusGranted = false;
+        audioManagerConfigured = false;
+        communicationDeviceChanged = false;
+        previousCommunicationDevice = null;
+        audioManager = null;
     }
 
     private void createOffer() {
@@ -559,13 +742,8 @@ public final class VoiceRoomClient {
         audioSource = null;
         try { if (factory != null) factory.dispose(); } catch (Exception ignored) {}
         factory = null;
-        try {
-            if (audioManager != null) {
-                audioManager.setSpeakerphoneOn(false);
-                audioManager.setMode(AudioManager.MODE_NORMAL);
-            }
-        } catch (Exception ignored) {}
-        audioManager = null;
+        restoreAudioRoute();
+        configuredIceServers.clear();
     }
 
     private void notifyStatus(String message) {
