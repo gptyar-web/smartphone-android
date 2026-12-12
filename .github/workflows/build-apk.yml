@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Telefon Hooshmand v2.1.7
+    name: Build Telefon Hooshmand v2.1.8
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -111,31 +111,31 @@ jobs:
           test -s "$DEBUG_APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$DEBUG_APK" | tee /tmp/debug-badging.txt
           grep -q "package: name='com.telefonhooshmand.app'" /tmp/debug-badging.txt
-          grep -q "versionCode='218' versionName='2.1.7'" /tmp/debug-badging.txt
+          grep -q "versionCode='219' versionName='2.1.8'" /tmp/debug-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$DEBUG_APK"
-          cp "$DEBUG_APK" dist/TelefonHooshmand-v2.1.7-debug.apk
+          cp "$DEBUG_APK" dist/TelefonHooshmand-v2.1.8-debug.apk
 
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$RELEASE_APK" || { echo "::error::Signed release APK was not produced; verify the Android signing secrets."; exit 1; }
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RELEASE_APK" | tee /tmp/release-badging.txt
           grep -q "package: name='com.telefonhooshmand.app'" /tmp/release-badging.txt
-          grep -q "versionCode='218' versionName='2.1.7'" /tmp/release-badging.txt
+          grep -q "versionCode='219' versionName='2.1.8'" /tmp/release-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$RELEASE_APK"
-          cp "$RELEASE_APK" dist/TelefonHooshmand-v2.1.7.apk
+          cp "$RELEASE_APK" dist/TelefonHooshmand-v2.1.8.apk
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TelefonHooshmand-v2.1.7-build
+          name: TelefonHooshmand-v2.1.8-build
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish signed APK to Telefon Hooshmand update system
-        if: ${{ hashFiles('dist/TelefonHooshmand-v2.1.7.apk') != '' }}
+        if: ${{ hashFiles('dist/TelefonHooshmand-v2.1.8.apk') != '' }}
         run: |
           set -euo pipefail
-          APK="dist/TelefonHooshmand-v2.1.7.apk"
+          APK="dist/TelefonHooshmand-v2.1.8.apk"
           test -s "$APK"
 
           OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=telefon-hooshmand-release-upload"
@@ -143,15 +143,15 @@ jobs:
           test -n "$OIDC_TOKEN"
           test "$OIDC_TOKEN" != "null"
 
-          RELEASE_NOTES_B64="$(printf '%s' 'رفع خطای کلید احراز هویت ساخت اتاق؛ مکالمه صوتی بی‌سیم دو نفره با کد دستوری 1395؛ ساخت اتاق خصوصی با کد شش‌رقمی و پیوستن نفر دوم؛ انتقال صدای زنده با WebRTC؛ دکمه قرمز میکروفون؛ درخواست مجوز فقط هنگام فعال‌کردن میکروفون؛ راهنمای تنظیمات در صورت رد مجوز؛ پایان امن مکالمه؛ و نمایش یک‌باره گزارش تغییرات پس از بروزرسانی.' | base64 -w 0)"
+          RELEASE_NOTES_B64="$(printf '%s' 'رفع مشکل انتقال صدای دوطرفه؛ افزودن مسیر واسط TURN برای شبکه‌های محدود؛ بهبود انتخاب بلندگو و تمرکز صوتی اندروید؛ فعال‌سازی صریح صدای دریافتی WebRTC؛ کد دستوری 1395 و اتاق خصوصی دو نفره؛ و نمایش یک‌باره گزارش تغییرات پس از بروزرسانی.' | base64 -w 0)"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
 
           curl --fail-with-body --show-error --silent --retry 2 --retry-all-errors --max-time 180 \
             -X POST "https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-ci-release-upload" \
             -H "Authorization: Bearer $OIDC_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
-            -H "x-th-version-name: 2.1.7" \
-            -H "x-th-version-code: 218" \
+            -H "x-th-version-name: 2.1.8" \
+            -H "x-th-version-code: 219" \
             -H "x-th-update-policy: optional" \
             -H "x-th-min-supported-version-code: 1" \
             -H "x-th-release-notes-base64: $RELEASE_NOTES_B64" \
