@@ -67,6 +67,7 @@
     .end-button:hover{background:#351b24}
     .platform-warning{margin-bottom:13px;padding:13px 15px;border:1px solid #78572c;background:#302515;border-radius:14px;color:#f8d99a;font-size:11px;line-height:2;text-align:center}
     .footer{font-size:10px;color:#697587;text-align:center;margin-top:14px;line-height:1.9}
+    .audio-unlock{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(420px,calc(100vw - 28px));padding:13px 15px;border:1px solid #78572c;border-radius:14px;background:#302515;color:#f8d99a;box-shadow:0 15px 40px #0009;font-size:11px;line-height:1.8;text-align:center;z-index:9;display:grid;gap:9px;justify-items:center}.audio-unlock[hidden]{display:none!important}.audio-unlock button{border:1px solid #f15a67;border-radius:10px;background:#b51f34;color:#fff;padding:9px 16px;font-weight:700;font-size:11px}
     .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);width:min(420px,calc(100vw - 28px));padding:12px 15px;border:1px solid #75404a;border-radius:13px;background:#24171e;color:#ffd2d6;box-shadow:0 15px 40px #0009;font-size:11px;line-height:1.8;text-align:center;z-index:10}
     @media(max-width:420px){body{padding:16px 11px}.card-head{padding:20px 17px 16px}.view,.call-view{padding:19px 17px 21px}.keypad{gap:8px}.key{height:58px}.digits{font-size:27px}}
   </style>
@@ -123,8 +124,8 @@
 
         <div class="note">
           <strong>این شماره‌گیر فقط برای ورود است.</strong><br>
-          اتاق را در گوشی میزبان بسازید و کد شش‌رقمی نمایش‌داده‌شده را اینجا وارد کنید.<br>
-          <span class="warning">هر دو دستگاه باید به هات‌اسپات و اینترنت متصل باشند.</span>
+          ابتدا در شماره‌گیر اندروید کد <strong>1395</strong> را وارد کنید، اتاق را بسازید و کد شش‌رقمی نمایش‌داده‌شده را اینجا وارد کنید.<br>
+          <span class="warning">هر دو دستگاه باید به هات‌اسپات و اینترنت متصل باشند.</span><br>در ویندوز، هنگام درخواست مرورگر، اجازه میکروفون را روی Allow قرار دهید.
         </div>
       </section>
 
@@ -147,6 +148,7 @@
   </main>
 
   <audio id="remoteAudio" autoplay playsinline></audio>
+  <div class="audio-unlock" id="audioUnlock" hidden><span>مرورگر پخش صدای دریافتی را متوقف کرده است.</span><button type="button" id="enableAudioButton">فعال‌کردن صدای دریافتی</button></div>
   <div class="toast" id="toast" role="alert" hidden></div>
 
   <script type="module">
@@ -244,7 +246,7 @@
       if (/room_not_found|کد اتاق پیدا نشد/.test(message)) return "کد اتاق معتبر نیست یا مهلت آن تمام شده است.";
       if (/room_full|room_already_joined|این اتاق قبلاً/.test(message)) return "این اتاق قبلاً توسط دستگاه دیگری اشغال شده است.";
       if (/too_many_attempts|تعداد تلاش/.test(message)) return "تعداد تلاش‌ها زیاد است؛ یک دقیقه دیگر دوباره امتحان کنید.";
-      if (/NotAllowedError|Permission denied|permission/i.test(message)) return "اجازه میکروفون یا دسترسی لازم داده نشد. مجوز مرورگر را بررسی کنید.";
+      if (/NotAllowedError|Permission denied|permission/i.test(message)) return "اجازه میکروفون داده نشد. در تنظیمات سایت مرورگر، Microphone را روی Allow بگذارید و دسترسی میکروفون ویندوز را هم بررسی کنید.";
       if (/NotFoundError|DevicesNotFoundError/.test(message)) return "میکروفون در ویندوز پیدا نشد.";
       if (/secure context|getUserMedia|media devices/i.test(message)) return "برای مکالمه از Chrome یا Edge در نشانی امن HTTPS استفاده کنید.";
       if (/Failed to fetch|NetworkError|fetch/i.test(message)) return "اتصال اینترنت یا دسترسی به سرور برقرار نیست.";
@@ -358,7 +360,10 @@
       peer.ontrack = event => {
         const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
         $("remoteAudio").srcObject = stream;
-        $("remoteAudio").play().catch(() => setCallStatus("برای شنیدن صدای میزبان، یک‌بار روی صفحه کلیک کنید."));
+        $("remoteAudio").play().then(() => { $("audioUnlock").hidden = true; }).catch(() => {
+          $("audioUnlock").hidden = false;
+          setCallStatus("برای شنیدن صدای میزبان، دکمه فعال‌کردن صدای دریافتی را بزنید.");
+        });
       };
       peer.onicecandidate = event => {
         if (!event.candidate) return;
@@ -505,6 +510,7 @@
       }
       if (state.localStream) state.localStream.getTracks().forEach(track => track.stop());
       $("remoteAudio").srcObject = null;
+      $("audioUnlock").hidden = true;
       state.channel = null;
       state.channelJoined = false;
       state.credentials = null;
@@ -541,6 +547,10 @@
     $("connectButton").addEventListener("click", joinRoom);
     $("micButton").addEventListener("click", toggleMic);
     $("endButton").addEventListener("click", () => finishCall(false, "از اتاق مکالمه خارج شدید."));
+    $("enableAudioButton").addEventListener("click", () => {
+      $("remoteAudio").play().then(() => { $("audioUnlock").hidden = true; }).catch(() => showToast("پخش صدا هنوز مسدود است؛ مجوز صدای سایت را در مرورگر بررسی کنید."));
+    });
+    $("remoteAudio").addEventListener("playing", () => { $("audioUnlock").hidden = true; });
 
     document.addEventListener("keydown", event => {
       if ($("dialerView").hidden || !isWindows || state.busy) return;

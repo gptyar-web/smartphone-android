@@ -223,8 +223,11 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == REQUEST_VOICE_MIC) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) showVoiceRoomMenu();
-            else toast("برای مکالمه صوتی، اجازه میکروفون لازم است.");
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                if (voiceRoomClient != null && "voice_call".equals(currentPage)) voiceRoomClient.setMicEnabled(true);
+            } else {
+                showVoicePermissionSettingsGuide();
+            }
         }
         if (requestCode == REQUEST_CONTACTS) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) showContactsScreen();
@@ -465,11 +468,11 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         String value = enteredNumber.toString();
-        if ("1111".equals(value)) {
+        if ("1395".equals(value)) {
             addHistory(value, "ورود به مکالمه بی‌سیم");
             enteredNumber.setLength(0);
             refreshNumber();
-            requestVoiceMicrophone();
+            showVoiceRoomMenu();
             return;
         }
         String packageName = findShortcut(value);
@@ -603,9 +606,9 @@ public class MainActivity extends Activity {
             addCommandGuideRow(list, "86", "اجرای Call of Duty", "بازکردن بازی Call of Duty Mobile");
             shown.add("86");
         }
-        if (!shown.contains("1111")) {
-            addCommandGuideRow(list, "1111", "مکالمه بی‌سیم دو نفره", "ساخت اتاق یا ورود با کد اتصال شش‌رقمی");
-            shown.add("1111");
+        if (!shown.contains("1395")) {
+            addCommandGuideRow(list, "1395", "مکالمه بی‌سیم دو نفره", "ورود به بخش مکالمه؛ ساخت اتاق یا پیوستن با کد شش‌رقمی");
+            shown.add("1395");
         }
         String[][] commands = {
             {"100","تنظیمات اصلی گوشی","بازکردن تنظیمات اندروید"},
@@ -749,16 +752,38 @@ public class MainActivity extends Activity {
 
 
     private void requestVoiceMicrophone() {
+        if (voiceRoomClient == null) return;
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            new AlertDialog.Builder(this)
-                    .setTitle("اجازه میکروفون")
-                    .setMessage("برای ارسال صدای شما در مکالمه بی‌سیم، برنامه به میکروفون نیاز دارد. صدا فقط هنگام روشن‌بودن میکروفون ارسال می‌شود.")
-                    .setPositiveButton("اجازه می‌دهم", (d, w) -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_VOICE_MIC))
-                    .setNegativeButton("انصراف", null)
-                    .show();
-        } else {
-            showVoiceRoomMenu();
+            if (shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("اجازه میکروفون")
+                        .setMessage("برای ارسال صدای شما، اجازه میکروفون لازم است. میکروفون فقط پس از روشن‌کردن آن فعال می‌شود.")
+                        .setPositiveButton("ادامه", (d, w) -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_VOICE_MIC))
+                        .setNegativeButton("انصراف", null)
+                        .show();
+            } else {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_VOICE_MIC);
+            }
+            return;
         }
+        voiceRoomClient.setMicEnabled(true);
+    }
+
+    private void showVoicePermissionSettingsGuide() {
+        new AlertDialog.Builder(this)
+                .setTitle("اجازه میکروفون داده نشد")
+                .setMessage("برای صحبت‌کردن، از تنظیمات گوشی وارد بخش برنامه‌ها، تلفن هوشمند، مجوزها و سپس میکروفون شوید و اجازه را فعال کنید. تا آن زمان می‌توانید در اتاق بمانید و صدای طرف مقابل را بشنوید.")
+                .setPositiveButton("تنظیمات برنامه", (d, w) -> {
+                    try {
+                        Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        toast("تنظیمات برنامه در این دستگاه در دسترس نیست.");
+                    }
+                })
+                .setNegativeButton("بعداً", null)
+                .show();
     }
 
     private void showVoiceRoomMenu() {
@@ -767,12 +792,12 @@ public class MainActivity extends Activity {
         addHeader(root, "مکالمه بی‌سیم");
         ScrollView sc = scroll(root);
         LinearLayout c = column(sc);
-        addText(c, "با یک نفر دیگر اتاق صوتی خصوصی بسازید. هر دو گوشی باید به یک شبکه Wi-Fi یا نقطه اتصال همراه متصل باشند و اینترنت فعال داشته باشند.", 13, muted(), false);
+        addText(c, "با یک نفر دیگر اتاق صوتی خصوصی بسازید. هر دو گوشی باید به یک شبکه Wi-Fi یا نقطه اتصال همراه متصل باشند و اینترنت فعال داشته باشند. برای ورود به این بخش، کد 1395 را در شماره‌گیر وارد کنید.", 13, muted(), false);
         addGap(c, 12);
         addButton(c, "ساخت اتاق جدید و دریافت کد", true, this::startVoiceRoomCreate);
         addButton(c, "ورود به اتاق با کد اتصال", false, this::showVoiceJoinScreen);
         addGap(c, 12);
-        addText(c, "برای ساخت اتاق، نفر اول کد شش‌رقمی می‌گیرد. نفر دوم پس از واردکردن 1111، گزینه ورود را انتخاب می‌کند و همان کد را وارد می‌کند.", 11, muted(), false);
+        addText(c, "برای ساخت اتاق، نفر اول کد شش‌رقمی می‌گیرد. نفر دوم پس از واردکردن 1395، گزینه ورود را انتخاب می‌کند و همان کد را وارد می‌کند.", 11, muted(), false);
         addText(c, "مکالمه فقط بین دو دستگاه است. میکروفون تا زمانی که دکمه قرمز را فعال نکنید خاموش می‌ماند.", 11, muted(), false);
         setContentView(root);
     }
@@ -916,7 +941,9 @@ public class MainActivity extends Activity {
         micP.bottomMargin = dp(12);
         content.addView(voiceMicButton, micP);
         voiceMicButton.setOnClickListener(v -> {
-            if (voiceRoomClient != null) voiceRoomClient.setMicEnabled(!voiceRoomClient.isMicEnabled());
+            if (voiceRoomClient == null) return;
+            if (voiceRoomClient.isMicEnabled()) voiceRoomClient.setMicEnabled(false);
+            else requestVoiceMicrophone();
         });
         voiceMicStatusView = text("میکروفون خاموش است؛ برای صحبت دکمه قرمز را بزنید.", 12, muted(), false);
         voiceMicStatusView.setGravity(Gravity.CENTER);
@@ -966,11 +993,13 @@ public class MainActivity extends Activity {
     }
 
     private void showWhatsNewDialog(int previousVersionCode) {
-        String message = "مکالمه صوتی بی‌سیم دو نفره با کد دستوری 1111 اضافه شد.\n\n"
+        String message = "مکالمه صوتی بی‌سیم دو نفره با کد دستوری 1395 برای ورود به بخش مکالمه اضافه شد.\n\n"
                 + "• ساخت اتاق خصوصی و دریافت کد شش‌رقمی\n"
                 + "• پیوستن نفر دوم با واردکردن کد اتصال\n"
                 + "• انتقال صدای زنده با WebRTC\n"
                 + "• دکمه قرمز بزرگ برای روشن و خاموش‌کردن میکروفون\n"
+                + "• درخواست مجوز میکروفون فقط هنگام روشن‌کردن آن\n"
+                + "• راهنمای تنظیمات در صورت رد مجوز میکروفون\n"
                 + "• پایان امن مکالمه و بستن اتاق\n"
                 + "• نمایش این گزارش فقط یک‌بار پس از بروزرسانی\n\n"
                 + "برای مکالمه، هر دو گوشی را به یک Wi-Fi یا نقطه اتصال همراه با اینترنت وصل کنید.";
