@@ -71,25 +71,30 @@ Deno.serve(async (req: Request) => {
         p_installation_id: installationId,p_access_hash: accessHash,p_subject:subject,p_message:message
       });
       if(error) throw error;
-      if(result?.error) return json(result,429);
+      if(result?.error) return json(result,result.error==="support_unavailable"?503:429);
       return json(result,201);
     }
 
-    if (action === "list") {
-      const { data: tickets, error } = await db.from("th_support_tickets")
-        .select("id,subject,status,created_at,updated_at,last_message_at")
-        .eq("installation_id", installationId).eq("access_token_hash", accessHash)
-        .order("last_message_at", { ascending: false }).limit(25);
-      if (error) throw error;
-      const result = [];
-      for (const ticket of tickets ?? []) {
-        const { data: messages, error: messagesError } = await db.from("th_support_messages")
-          .select("id,ticket_id,sender_role,message,created_at")
-          .eq("ticket_id", ticket.id).order("created_at", { ascending: true }).limit(100);
-        if (messagesError) throw messagesError;
-        result.push({ ...ticket, messages: messages ?? [] });
+    if (action === "list" || action === "messages") {
+      const offset=body.offset??0;
+      const limit=body.limit??(action==="list"?25:50);
+      if(!Number.isInteger(offset)||offset<0||offset>100000||!Number.isInteger(limit)||limit<1||limit>100)
+        return json({error:"invalid_pagination"},400);
+      if(action==="list"){
+        const {data: result,error}=await db.rpc("th_support_list_page",{
+          p_installation_id:installationId,p_access_hash:accessHash,p_offset:offset,
+          p_limit:limit,p_include_messages:body.include_messages!==false
+        });
+        if(error)throw error;
+        return json(result);
       }
-      return json({ success: true, tickets: result });
+      const ticketId=String(body.ticket_id??"");
+      if(!uuid.test(ticketId))return json({error:"ticket_id_required"},400);
+      const {data: result,error}=await db.rpc("th_support_message_page",{
+        p_installation_id:installationId,p_access_hash:accessHash,p_ticket_id:ticketId,p_offset:offset,p_limit:limit
+      });
+      if(error)throw error;
+      return json(result,result?.error?404:200);
     }
 
     if (action === "reply") {
@@ -100,7 +105,7 @@ Deno.serve(async (req: Request) => {
         p_installation_id: installationId,p_access_hash: accessHash,p_ticket_id:ticketId,p_message:message
       });
       if(error) throw error;
-      if(result?.error) return json(result,result.error==="ticket_not_found"?404:result.error==="ticket_closed"?409:429);
+      if(result?.error) return json(result,result.error==="ticket_not_found"?404:result.error==="ticket_closed"?409:result.error==="support_unavailable"?503:429);
       return json(result);
     }
     if (action === "close") {
