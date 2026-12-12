@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     private String supportToken;
     private File pendingUpdateFile;
     private boolean updateDialogShown;
+    private boolean installPermissionDialogVisible;
     private boolean infoScreenVisible;
     private boolean lockPromptShown;
     private String currentPage = "dialer";
@@ -181,6 +182,8 @@ public class MainActivity extends Activity {
                 File f = pendingUpdateFile;
                 pendingUpdateFile = null;
                 installApk(f);
+            } else if (pendingUpdateFile != null) {
+                showInstallPermissionGuide();
             }
         }
         if (requestCode == 4104) {
@@ -436,6 +439,7 @@ public class MainActivity extends Activity {
         String value = enteredNumber.toString();
         String packageName = findShortcut(value);
         if (packageName != null) launchTarget(packageName, value);
+        else executeSystemCommand(value);
     }
     private String findShortcut(String code) {
         for (int i = 0; i < shortcuts.length(); i++) {
@@ -499,19 +503,209 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
     private void showMenuDialog() {
-        String[] options = {"تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی"};
+        String[] options = {"راهنمای کدهای دستوری", "تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی"};
         new AlertDialog.Builder(this).setTitle("تلفن هوشمند").setItems(options, (d, which) -> {
             switch (which) {
-                case 0: showSettingsScreen(); break;
-                case 1: showInfoScreen(); break;
-                case 2: openContacts(); break;
-                case 3: showFavoritesScreen(); break;
-                case 4: showHistoryScreen(); break;
-                case 5: showSupportScreen(); break;
-                case 6: showAnnouncementsScreen(); break;
-                case 7: checkForUpdates(true); break;
+                case 0: showCommandGuide(); break;
+                case 1: showSettingsScreen(); break;
+                case 2: showInfoScreen(); break;
+                case 3: openContacts(); break;
+                case 4: showFavoritesScreen(); break;
+                case 5: showHistoryScreen(); break;
+                case 6: showSupportScreen(); break;
+                case 7: showAnnouncementsScreen(); break;
+                case 8: checkForUpdates(true); break;
             }
         }).show();
+    }
+
+
+    private void addCommandGuideRow(LinearLayout list, String code, String title, String detail) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(9), dp(7), dp(9), dp(7));
+        row.setBackground(rounded(surface2(), prefs.getBoolean("light_theme", false) ? Color.rgb(224,226,232) : Color.rgb(50,38,43), 13));
+        TextView number = text(displayDigits(code), 17, RED, true);
+        number.setGravity(Gravity.CENTER);
+        row.addView(number, new LinearLayout.LayoutParams(dp(72), dp(54)));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.setPadding(dp(8), 0, dp(8), 0);
+        labels.addView(text(title, 13, fg(), true));
+        labels.addView(text(detail, 10, muted(), false));
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.bottomMargin = dp(7);
+        list.addView(row, p);
+    }
+
+    private void showCommandGuide() {
+        currentPage = "commands";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "راهنمای کدهای دستوری");
+        ScrollView sc = scroll(root);
+        LinearLayout list = column(sc);
+        addText(list, "با واردکردن کامل هر کد، فرمان مربوط به آن بلافاصله اجرا می‌شود. برای دیدن کدهای اختصاصی، اتصال اینترنت لازم است.", 11, muted(), false);
+        addGap(list, 8);
+        ArrayList<String> shown = new ArrayList<>();
+        for (int i = 0; i < shortcuts.length(); i++) {
+            JSONObject item = shortcuts.optJSONObject(i);
+            if (item == null || !item.optBoolean("is_active", true)) continue;
+            String code = item.optString("code", "");
+            String pkg = item.optString("package_name", "");
+            String name = item.optString("display_name", "اجرای برنامه");
+            if (!code.matches("[0-9*#]{1,12}") || !isAllowedPackage(pkg) || shown.contains(code)) continue;
+            addCommandGuideRow(list, code, name, "اجرای برنامه نصب‌شده · " + pkg);
+            shown.add(code);
+        }
+        if (!shown.contains("110")) {
+            addCommandGuideRow(list, "110", "اجرای GPTYAR", "بازکردن برنامه GPTYAR");
+            shown.add("110");
+        }
+        if (!shown.contains("86")) {
+            addCommandGuideRow(list, "86", "اجرای Call of Duty", "بازکردن بازی Call of Duty Mobile");
+            shown.add("86");
+        }
+        String[][] commands = {
+            {"100","تنظیمات اصلی گوشی","بازکردن تنظیمات اندروید"},
+            {"101","تنظیمات Wi-Fi","بازکردن پنل یا صفحه تنظیمات Wi-Fi"},
+            {"102","تنظیمات بلوتوث","بازکردن تنظیمات بلوتوث"},
+            {"103","اتصال اینترنت","بازکردن پنل اتصال اینترنت"},
+            {"104","تنظیمات صفحه‌نمایش","بازکردن تنظیمات نمایشگر"},
+            {"105","تنظیمات صدا","بازکردن پنل کنترل صدا"},
+            {"106","تاریخ و ساعت","بازکردن تنظیمات تاریخ و ساعت"},
+            {"107","حالت پرواز","بازکردن تنظیمات حالت پرواز؛ بدون تغییر خودکار"},
+            {"108","تنظیمات موقعیت مکانی","بازکردن تنظیمات مکان؛ بدون خواندن موقعیت"},
+            {"109","تنظیمات باتری","بازکردن تنظیمات باتری"},
+            {"111","تنظیمات برنامه تلفن هوشمند","بازکردن صفحه اطلاعات و مجوزهای برنامه در اندروید"},
+            {"112","اعلان‌های تلفن هوشمند","بازکردن تنظیمات اعلان‌های همین برنامه"},
+            {"113","دوربین","اجرای برنامه دوربین دستگاه؛ بدون دسترسی مستقیم به دوربین"},
+            {"114","ماشین‌حساب","اجرای ماشین‌حساب نصب‌شده"},
+            {"115","مرورگر اینترنت","بازکردن صفحه اصلی Google در مرورگر"},
+            {"116","شماره‌گیر سیستم","بازکردن شماره‌گیر؛ بدون برقراری تماس"},
+            {"117","تقویم","اجرای برنامه تقویم نصب‌شده"},
+            {"118","دسترسی‌پذیری","بازکردن تنظیمات دسترسی‌پذیری"},
+            {"119","زبان و ورودی","بازکردن تنظیمات زبان"},
+            {"120","حافظه دستگاه","بازکردن تنظیمات حافظه داخلی"},
+            {"121","لرزش آزمایشی","لرزش کوتاه گوشی؛ با مجوز عادی VIBRATE"},
+            {"122","صدای آزمایشی","پخش یک بوق کوتاه داخل برنامه"},
+            {"123","مدیریت فایل‌ها","اجرای برنامه مدیریت فایل نصب‌شده"},
+            {"124","گالری تصاویر","اجرای برنامه گالری نصب‌شده"},
+            {"125","مخاطبین دستگاه","بازکردن برنامه مخاطبین؛ بدون خواندن داده‌ها توسط تلفن هوشمند"},
+            {"126","برنامه ایمیل","اجرای برنامه ایمیل نصب‌شده"},
+            {"127","نقشه‌ها","اجرای برنامه نقشه نصب‌شده؛ بدون دریافت موقعیت مکانی"}
+        };
+        for (String[] command : commands) {
+            if (!shown.contains(command[0])) addCommandGuideRow(list, command[0], command[1], command[2]);
+        }
+        addGap(list, 8);
+        addText(list, "برخی برنامه‌ها مانند ماشین‌حساب، تقویم یا گالری ممکن است روی دستگاه نصب نباشند. این فرمان‌ها فقط برنامه یا صفحه تنظیمات را باز می‌کنند و تنظیمات حساس را خودکار تغییر نمی‌دهند.", 10, muted(), false);
+        addButton(list, "بازگشت به شماره‌گیر", true, this::showDialer);
+        setContentView(root);
+    }
+
+    private void executeSystemCommand(String code) {
+        Intent intent = null;
+        String action = "";
+        switch (code) {
+            case "100":
+                intent = new Intent(Settings.ACTION_SETTINGS); action = "بازکردن تنظیمات اصلی"; break;
+            case "101":
+                intent = Build.VERSION.SDK_INT >= 29 ? new Intent(Settings.Panel.ACTION_WIFI) : new Intent(Settings.ACTION_WIFI_SETTINGS);
+                action = "بازکردن تنظیمات Wi-Fi"; break;
+            case "102":
+                intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS); action = "بازکردن تنظیمات بلوتوث"; break;
+            case "103":
+                intent = Build.VERSION.SDK_INT >= 29 ? new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) : new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                action = "بازکردن پنل اتصال اینترنت"; break;
+            case "104":
+                intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS); action = "بازکردن تنظیمات نمایشگر"; break;
+            case "105":
+                intent = Build.VERSION.SDK_INT >= 29 ? new Intent(Settings.Panel.ACTION_VOLUME) : new Intent(Settings.ACTION_SOUND_SETTINGS);
+                action = "بازکردن تنظیمات صدا"; break;
+            case "106":
+                intent = new Intent(Settings.ACTION_DATE_SETTINGS); action = "بازکردن تاریخ و ساعت"; break;
+            case "107":
+                intent = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS); action = "بازکردن تنظیمات حالت پرواز"; break;
+            case "108":
+                intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS); action = "بازکردن تنظیمات موقعیت مکانی"; break;
+            case "109":
+                intent = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS); action = "بازکردن تنظیمات باتری"; break;
+            case "111":
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+                action = "بازکردن اطلاعات برنامه"; break;
+            case "112":
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                action = "بازکردن تنظیمات اعلان‌ها"; break;
+            case "113":
+                intent = new Intent("android.media.action.STILL_IMAGE_CAMERA"); action = "اجرای دوربین"; break;
+            case "114":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR);
+                action = "اجرای ماشین‌حساب"; break;
+            case "115":
+                intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"));
+                action = "بازکردن مرورگر"; break;
+            case "116":
+                intent = new Intent(Intent.ACTION_DIAL); action = "بازکردن شماره‌گیر سیستم"; break;
+            case "117":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR);
+                action = "اجرای تقویم"; break;
+            case "118":
+                intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS); action = "بازکردن تنظیمات دسترسی‌پذیری"; break;
+            case "119":
+                intent = new Intent(Settings.ACTION_LOCALE_SETTINGS); action = "بازکردن تنظیمات زبان"; break;
+            case "120":
+                intent = new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS); action = "بازکردن تنظیمات حافظه"; break;
+            case "121": {
+                addHistory(code, "لرزش کوتاه گوشی");
+                enteredNumber.setLength(0); refreshNumber();
+                try {
+                    Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                    if (vibrator != null && vibrator.hasVibrator()) {
+                        if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(260, VibrationEffect.DEFAULT_AMPLITUDE));
+                        else vibrator.vibrate(260);
+                    } else toast("این دستگاه موتور لرزش ندارد.");
+                } catch (Exception e) { toast("اجرای لرزش ممکن نشد."); }
+                return;
+            }
+            case "122": {
+                addHistory(code, "پخش بوق کوتاه");
+                enteredNumber.setLength(0); refreshNumber();
+                try {
+                    if (toneGenerator == null) toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 70);
+                    toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 260);
+                } catch (Exception e) { toast("پخش صدا ممکن نشد."); }
+                return;
+            }
+            case "123":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_FILES);
+                action = "اجرای مدیریت فایل"; break;
+            case "124":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY);
+                action = "اجرای گالری"; break;
+            case "125":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS);
+                action = "اجرای برنامه مخاطبین"; break;
+            case "126":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL);
+                action = "اجرای برنامه ایمیل"; break;
+            case "127":
+                intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MAPS);
+                action = "اجرای برنامه نقشه"; break;
+            default:
+                return;
+        }
+        addHistory(code, action);
+        enteredNumber.setLength(0);
+        refreshNumber();
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            toast("برنامه یا صفحه موردنظر در این دستگاه در دسترس نیست.");
+        }
     }
 
     private void showInfoScreen() {
@@ -1064,6 +1258,7 @@ public class MainActivity extends Activity {
                 || BuildConfig.VERSION_CODE<release.optInt("min_supported_version_code",1);
         String msg="نسخه "+version+" منتشر شده است.";
         if(!notes.trim().isEmpty())msg+="\n\n"+notes;
+        msg+="\n\nپس از دانلود و بررسی فایل، نصب نهایی فقط در پنجره رسمی اندروید و با تأیید شما انجام می‌شود.";
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(mandatory?"بروزرسانی ضروری":"بروزرسانی جدید").setMessage(msg)
                 .setPositiveButton("دانلود و نصب",(d,w)->downloadAndInstall(release));
         if(!mandatory)b.setNegativeButton("بعداً",(d,w)->updateDialogShown=false);
@@ -1113,9 +1308,7 @@ public class MainActivity extends Activity {
                 recordTelemetry("download_completed",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
                 pendingUpdateFile=downloaded;
                 if(!canInstallPackages()){
-                    new AlertDialog.Builder(this).setTitle("اجازه نصب برنامه").setMessage("برای نصب بروزرسانی، اجازه نصب برنامه از این منبع را فعال کنید.")
-                            .setPositiveButton("تنظیمات",(d,w)->{if(Build.VERSION.SDK_INT>=26){Intent i=new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName()));startActivityForResult(i,REQUEST_INSTALL_PERMISSION);}})
-                            .setNegativeButton("انصراف",(d,w)->{pendingUpdateFile=null;updateDialogShown=false;}).show();
+                    showInstallPermissionGuide();
                 }else{pendingUpdateFile=null;installApk(downloaded);}
             });
         }).start();
@@ -1141,11 +1334,43 @@ public class MainActivity extends Activity {
         StringBuilder s=new StringBuilder();for(byte b:md.digest())s.append(String.format(Locale.US,"%02x",b));return s.toString();
     }
     private boolean canInstallPackages(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
+    private void showInstallPermissionGuide() {
+        if (pendingUpdateFile == null || installPermissionDialogVisible) return;
+        installPermissionDialogVisible = true;
+        new AlertDialog.Builder(this)
+                .setTitle("اجازه نصب بروزرسانی")
+                .setMessage("فایل بروزرسانی دانلود و صحت آن بررسی شده است. برای ادامه، اجازه «نصب برنامه‌های ناشناس» را فقط برای تلفن هوشمند فعال کنید. نصب نهایی همچنان در پنجره رسمی اندروید و با تأیید شما انجام می‌شود.")
+                .setPositiveButton("بازکردن تنظیمات", (d, w) -> {
+                    installPermissionDialogVisible = false;
+                    try {
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                            startActivityForResult(settings, REQUEST_INSTALL_PERMISSION);
+                        } else {
+                            File f = pendingUpdateFile; pendingUpdateFile = null; installApk(f);
+                        }
+                    } catch (Exception e) {
+                        updateDialogShown = false;
+                        toast("بازکردن تنظیمات اجازه نصب ممکن نشد.");
+                    }
+                })
+                .setNegativeButton("فعلاً نه", (d, w) -> {
+                    installPermissionDialogVisible = false;
+                    pendingUpdateFile = null;
+                    updateDialogShown = false;
+                    toast("فایل بروزرسانی دریافت شد؛ هر زمان خواستی از بخش بررسی بروزرسانی ادامه بده.");
+                })
+                .setCancelable(false)
+                .show();
+    }
     private void installApk(File apk) {
         try{
             Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",apk);
-            Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"application/vnd.android.package-archive");
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);
+            Intent i=new Intent(Intent.ACTION_INSTALL_PACKAGE);
+            i.setDataAndType(uri,"application/vnd.android.package-archive");
+            i.putExtra(Intent.EXTRA_RETURN_RESULT,true);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
             recordTelemetry("install_opened",BuildConfig.VERSION_CODE,0,null);
         }catch(Exception e){updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
     }

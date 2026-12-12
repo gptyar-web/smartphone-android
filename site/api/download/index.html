@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#090b10">
+<meta name="description" content="دانلود آخرین نسخه رسمی برنامه تلفن هوشمند برای اندروید">
+<title>دانلود تلفن هوشمند | نسخه رسمی اندروید</title>
+<style>
+:root{color-scheme:dark;--bg:#090b10;--card:#111722;--line:#283344;--text:#f4f6fa;--muted:#9aa6b6;--red:#f04452}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 8%,#45151f 0,transparent 34%),radial-gradient(ellipse at 90% 92%,#172032 0,transparent 32%),var(--bg);color:var(--text);font-family:Vazirmatn,Tahoma,"Segoe UI",Arial,sans-serif;display:grid;place-items:center;padding:24px}
+.shell{width:min(620px,100%)}.brand{display:flex;align-items:center;gap:12px;margin:0 0 18px}.mark{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(145deg,#2c303a,#0b0d12);border:1px solid #71313b;color:#ff5360;font-size:23px;font-weight:900}.brand strong{display:block;font-size:16px}.brand small{display:block;color:var(--muted);margin-top:4px}
+.card{border:1px solid var(--line);border-radius:24px;background:linear-gradient(155deg,#151c28,#0e131b);padding:clamp(22px,5vw,38px);box-shadow:0 28px 80px #0008}.eyebrow{font-size:11px;color:#ff8790;font-weight:800;letter-spacing:.04em}h1{font-size:clamp(26px,5vw,36px);margin:10px 0 7px}.lead{color:var(--muted);font-size:13px;line-height:2;margin:0 0 24px}
+.status{border:1px solid var(--line);background:#0b111a;border-radius:14px;padding:14px;font-size:12px;line-height:2;color:#cbd5e1}.status.error{border-color:#71313b;color:#ffb5bc}.release{display:none;margin-top:18px}.version{font-size:23px;font-weight:900}.meta{display:flex;flex-wrap:wrap;gap:8px;margin:13px 0}.chip{border:1px solid #344153;border-radius:999px;padding:6px 10px;color:#c4cfdd;font-size:11px}.notes{color:#bac5d3;font-size:12px;line-height:2;white-space:pre-line;margin:12px 0 18px}
+.btn{width:100%;min-height:50px;border:0;border-radius:13px;background:linear-gradient(120deg,var(--red),#c82b3c);color:white;font:inherit;font-weight:800;display:flex;align-items:center;justify-content:center;text-decoration:none;box-shadow:0 10px 26px #d52d3a28}.btn[aria-disabled=true]{opacity:.5;pointer-events:none}.checksum{margin-top:16px;color:#8492a5;font-size:10px;line-height:1.9;word-break:break-all}.foot{margin-top:18px;text-align:center;color:#718095;font-size:11px;line-height:2}.foot a{color:#ff8790;text-decoration:none}@media(max-width:480px){body{padding:16px}.card{border-radius:19px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<div class="brand"><div class="mark">TH</div><div><strong>تلفن هوشمند</strong><small>مرکز دریافت نسخه رسمی اندروید</small></div></div>
+<section class="card">
+<div class="eyebrow">OFFICIAL ANDROID RELEASE</div><h1>دانلود برنامه</h1><p class="lead">آخرین نسخه منتشرشده را مستقیماً از مخزن رسمی برنامه دریافت کن.</p>
+<div id="status" class="status" role="status">در حال بررسی آخرین نسخه منتشرشده...</div>
+<div id="release" class="release"><div id="version" class="version"></div><div class="meta"><span id="versionCode" class="chip"></span><span id="channel" class="chip">کانال پایدار</span><span class="chip">APK امضاشده</span></div><p id="notes" class="notes"></p><a id="download" class="btn" href="#" aria-disabled="true">دانلود فایل APK</a><div id="checksum" class="checksum"></div></div>
+</section>
+<div class="foot">فقط فایل منتشرشده در سامانه رسمی نمایش داده می‌شود.<br><a href="../../">بازگشت به سامانه مدیریت</a></div>
+</main>
+<script type="module">
+const SUPABASE_URL="https://efibfevyiepkwpnobaro.supabase.co";
+const SUPABASE_KEY="sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
+const BUCKET="telefon-hooshmand-apks";
+const statusBox=document.getElementById("status"),releaseBox=document.getElementById("release"),downloadLink=document.getElementById("download");
+function fail(message){statusBox.textContent=message;statusBox.classList.add("error");}
+async function loadLatestRelease(){
+ const query=new URLSearchParams({select:"version_name,version_code,release_notes,apk_object_path,apk_sha256,channel,published_at",is_published:"eq.true",channel:"eq.stable",order:"version_code.desc",limit:"1"});
+ const response=await fetch(SUPABASE_URL+"/rest/v1/th_app_releases?"+query.toString(),{headers:{apikey:SUPABASE_KEY,Accept:"application/json"},cache:"no-store"});
+ if(!response.ok)throw new Error("دریافت اطلاعات نسخه از سامانه ناموفق بود (HTTP "+response.status+").");
+ const rows=await response.json(),release=rows&&rows[0];
+ if(!release||!release.apk_object_path)throw new Error("هنوز نسخه پایدار قابل دانلودی منتشر نشده است.");
+ const encodedPath=release.apk_object_path.split("/").map(encodeURIComponent).join("/");
+ const fileUrl=SUPABASE_URL+"/storage/v1/object/public/"+BUCKET+"/"+encodedPath;
+ document.getElementById("version").textContent="نسخه "+release.version_name;
+ document.getElementById("versionCode").textContent="کد ساخت "+release.version_code;
+ document.getElementById("channel").textContent=release.channel==="beta"?"کانال آزمایشی":"کانال پایدار";
+ document.getElementById("notes").textContent=release.release_notes||"آخرین نسخه رسمی تلفن هوشمند.";
+ downloadLink.href=fileUrl;downloadLink.download="TelefonHooshmand-v"+release.version_name+".apk";downloadLink.setAttribute("aria-disabled","false");
+ document.getElementById("checksum").textContent=release.apk_sha256?"SHA-256: "+release.apk_sha256:"شناسه نسخه: "+release.version_code;
+ releaseBox.style.display="block";statusBox.textContent="آخرین نسخه رسمی آماده دریافت است.";
+ if(new URLSearchParams(location.search).get("direct")==="1")location.assign(fileUrl);
+}
+loadLatestRelease().catch(error=>fail(error.message||"خطا در دریافت نسخه."));
+</script>
+</body></html>

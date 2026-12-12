@@ -111,7 +111,7 @@ jobs:
           test -s "$DEBUG_APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$DEBUG_APK" | tee /tmp/debug-badging.txt
           grep -q "package: name='com.telefonhooshmand.app'" /tmp/debug-badging.txt
-          grep -q "versionCode='213' versionName='2.1.3'" /tmp/debug-badging.txt
+          grep -q "versionCode='214' versionName='2.1.3'" /tmp/debug-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$DEBUG_APK"
           cp "$DEBUG_APK" dist/TelefonHooshmand-v2.1.3-debug.apk
 
@@ -119,7 +119,7 @@ jobs:
           test -s "$RELEASE_APK" || { echo "::error::Signed release APK was not produced; verify the Android signing secrets."; exit 1; }
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RELEASE_APK" | tee /tmp/release-badging.txt
           grep -q "package: name='com.telefonhooshmand.app'" /tmp/release-badging.txt
-          grep -q "versionCode='213' versionName='2.1.3'" /tmp/release-badging.txt
+          grep -q "versionCode='214' versionName='2.1.3'" /tmp/release-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$RELEASE_APK"
           cp "$RELEASE_APK" dist/TelefonHooshmand-v2.1.3.apk
 
@@ -143,7 +143,7 @@ jobs:
           test -n "$OIDC_TOKEN"
           test "$OIDC_TOKEN" != "null"
 
-          RELEASE_NOTES_B64="$(printf '%s' 'شماره‌گیر حرفه‌ای با فونت وزیرمتن؛ کدهای قابل مدیریت 110 و 86؛ پشتیبانی دوطرفه با امکان بستن درخواست؛ اعلان‌های محلی و درون‌برنامه‌ای؛ تنظیمات از راه دور؛ پشتیبان‌گیری امن بدون کلیدهای محرمانه؛ نصب بروزرسانی با بررسی SHA-256 و امضای APK؛ و آمار ناشناس.' | base64 -w 0)"
+          RELEASE_NOTES_B64="$(printf '%s' 'راهنمای کدهای دستوری در منوی سه‌خط؛ فرمان‌های بدون مجوز برای بازکردن تنظیمات، پنل‌های Wi-Fi و اینترنت، بلوتوث، دوربین، ماشین‌حساب، مرورگر، شماره‌گیر، تقویم، فایل‌ها، گالری، مخاطبین، ایمیل و نقشه؛ لرزش و صدای آزمایشی؛ و بروزرسانی درون‌برنامه‌ای با بررسی SHA-256 و امضای APK و تأیید نهایی کاربر.' | base64 -w 0)"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
 
           curl --fail-with-body --show-error --silent --retry 2 --retry-all-errors --max-time 180 \
@@ -151,7 +151,7 @@ jobs:
             -H "Authorization: Bearer $OIDC_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
             -H "x-th-version-name: 2.1.3" \
-            -H "x-th-version-code: 213" \
+            -H "x-th-version-code: 214" \
             -H "x-th-update-policy: optional" \
             -H "x-th-min-supported-version-code: 1" \
             -H "x-th-release-notes-base64: $RELEASE_NOTES_B64" \

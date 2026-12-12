@@ -27,18 +27,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Validate dashboard JavaScript
+      - name: Validate dashboard and download page JavaScript
         run: |
           python3 - <<'PY'
           import re
           from pathlib import Path
-          html = Path("site/index.html").read_text(encoding="utf-8")
-          match = re.search(r'<script type="module">([\s\S]*?)</script>', html)
-          if not match:
-              raise SystemExit("No module script found in site/index.html")
-          Path("/tmp/telefon-hooshmand-dashboard.mjs").write_text(match.group(1), encoding="utf-8")
+          for source, output in [
+              ("site/index.html", "/tmp/telefon-hooshmand-dashboard.mjs"),
+              ("site/api/download/index.html", "/tmp/telefon-hooshmand-download.mjs"),
+          ]:
+              html = Path(source).read_text(encoding="utf-8")
+              match = re.search(r'<script type="module">([\s\S]*?)</script>', html)
+              if not match:
+                  raise SystemExit(f"No module script found in {source}")
+              Path(output).write_text(match.group(1), encoding="utf-8")
           PY
           node --check /tmp/telefon-hooshmand-dashboard.mjs
+          node --check /tmp/telefon-hooshmand-download.mjs
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
