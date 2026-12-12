@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b10">
+  <meta name="description" content="شماره‌گیر بی‌سیم ویندوز برای پیوستن به اتاق مکالمه تلفن هوشمند">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vazirmatn@33.0.3/Vazirmatn-Variable-font-face.min.css">
+  <title>شماره‌گیر بی‌سیم ویندوز</title>
+  <style>
+    :root{color-scheme:dark;--bg:#090b10;--surface:#111720;--surface2:#171f2b;--line:#293443;--text:#f4f6fa;--muted:#9aa7b8;--red:#e83d4d;--red2:#a91f32;--green:#42d39a;--amber:#f2bd58}
+    *{box-sizing:border-box}
+    html,body{min-height:100%;margin:0}
+    body{font-family:Vazirmatn,Tahoma,"Segoe UI",Arial,sans-serif;background:radial-gradient(ellipse at 12% 8%,#45151f 0,transparent 34%),radial-gradient(ellipse at 88% 94%,#17283d 0,transparent 31%),var(--bg);color:var(--text);display:grid;place-items:center;padding:26px 16px}
+    button{font:inherit;cursor:pointer}
+    button:disabled{opacity:.42;cursor:not-allowed;transform:none!important}
+    [hidden]{display:none!important}
+    .shell{width:min(100%,460px)}
+    .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 4px 15px}
+    .brand{display:flex;align-items:center;gap:11px}
+    .brand-mark{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(145deg,#321a22,#141821);border:1px solid #6b303a;color:#ff6b77}
+    .brand-mark svg{width:22px;height:22px}
+    .brand-title{font-size:14px;font-weight:800}
+    .brand-subtitle{font-size:10px;color:var(--muted);margin-top:3px}
+    .net-pill{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid #28523f;border-radius:99px;background:#10231c;color:var(--green);font-size:10px;white-space:nowrap}
+    .net-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor}
+    .net-pill.offline{border-color:#66502b;background:#2b2316;color:var(--amber)}
+    .card{border:1px solid #303947;border-radius:25px;background:linear-gradient(155deg,#171e29f5,#0e131bf7);box-shadow:0 28px 90px #0009;overflow:hidden}
+    .card-head{padding:24px 26px 19px;border-bottom:1px solid #26303d;text-align:center}
+    .card-head h1{font-size:19px;margin:0 0 7px;letter-spacing:-.3px}
+    .card-head p{font-size:11px;color:var(--muted);line-height:1.9;margin:0}
+    .view{padding:22px 26px 25px}
+    .field-label{font-size:11px;color:#c3ccd8;font-weight:700;text-align:center;margin-bottom:9px}
+    .display{min-height:72px;border:1px solid #354153;border-radius:16px;background:#090e15;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 14px;direction:ltr;box-shadow:inset 0 2px 12px #0007}
+    .digits{font-size:30px;font-weight:800;letter-spacing:5px;color:#fff;min-height:42px;line-height:1.4;font-variant-numeric:tabular-nums}
+    .digits.placeholder{font-size:21px;letter-spacing:7px;color:#5e6a7b}
+    .digit-count{font-size:10px;color:#8794a5;text-align:center;margin-top:8px;direction:ltr}
+    .keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 17px}
+    .key{height:61px;border:1px solid #303b4b;border-radius:15px;background:linear-gradient(150deg,#202a38,#151c27);color:#f4f6fa;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;transition:background .12s,border-color .12s,transform .12s}
+    .key:hover{background:#293648;border-color:#53647b;transform:translateY(-1px)}
+    .key:active{transform:scale(.97)}
+    .key strong{font-size:22px;line-height:1.15;font-weight:700;direction:ltr}
+    .key span{font-size:8px;color:#8491a3;letter-spacing:1px;min-height:11px}
+    .key.utility{background:#171d27;color:#aab6c6}
+    .key.utility strong{font-size:15px}
+    .connect{width:100%;height:53px;border:1px solid #f15a67;border-radius:15px;background:linear-gradient(115deg,#ed4655,#b51f34);color:#fff;font-size:14px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 10px 26px #e33b4b35;transition:filter .15s,transform .15s}
+    .connect:hover{filter:brightness(1.09);transform:translateY(-1px)}
+    .connect svg{width:19px;height:19px}
+    .note{margin-top:16px;padding:12px 13px;border:1px solid #334154;border-radius:13px;background:#111a26;color:#aeb9c8;font-size:10px;line-height:2;text-align:center}
+    .note strong{color:#f1f4f8}
+    .note .warning{color:#ffc86b}
+    .call-view{padding:24px 26px 27px;text-align:center}
+    .call-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid #315d49;background:#11251e;color:#a7edcc;border-radius:99px;padding:7px 12px;font-size:10px}
+    .call-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:#42d39a;box-shadow:0 0 10px #42d39a}
+    .call-view h2{font-size:18px;margin:17px 0 5px}
+    .call-code{font-size:13px;letter-spacing:4px;direction:ltr;color:#aeb9c8;font-weight:700}
+    .call-status{min-height:42px;margin:12px 0 10px;color:#aeb9c8;font-size:11px;line-height:1.9}
+    .mic-wrap{display:grid;place-items:center;margin:15px auto 10px}
+    .mic-button{width:132px;height:132px;border-radius:50%;border:5px solid #74303a;background:radial-gradient(circle at 35% 25%,#f25a67,#b91f32 70%);box-shadow:0 0 0 10px #e83d4d13,0 16px 38px #0008;color:#fff;display:grid;place-items:center;transition:all .16s}
+    .mic-button:hover:not(:disabled){filter:brightness(1.1);transform:scale(1.025)}
+    .mic-button.active{background:radial-gradient(circle at 35% 25%,#ff7b83,#dc263c 72%);border-color:#ff9da5;box-shadow:0 0 0 12px #e83d4d22,0 0 35px #ef425466,0 16px 38px #0008}
+    .mic-button svg{width:43px;height:43px}
+    .mic-label{font-size:12px;font-weight:800;color:#f4a1a8;margin-top:9px}
+    .mic-help{font-size:10px;color:#8e9bac;margin-top:5px;line-height:1.8}
+    .end-button{width:100%;height:46px;margin-top:21px;border:1px solid #66404a;border-radius:13px;background:#28171e;color:#ffadb5;font-weight:700;font-size:12px}
+    .end-button:hover{background:#351b24}
+    .platform-warning{margin-bottom:13px;padding:13px 15px;border:1px solid #78572c;background:#302515;border-radius:14px;color:#f8d99a;font-size:11px;line-height:2;text-align:center}
+    .footer{font-size:10px;color:#697587;text-align:center;margin-top:14px;line-height:1.9}
+    .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);width:min(420px,calc(100vw - 28px));padding:12px 15px;border:1px solid #75404a;border-radius:13px;background:#24171e;color:#ffd2d6;box-shadow:0 15px 40px #0009;font-size:11px;line-height:1.8;text-align:center;z-index:10}
+    @media(max-width:420px){body{padding:16px 11px}.card-head{padding:20px 17px 16px}.view,.call-view{padding:19px 17px 21px}.keypad{gap:8px}.key{height:58px}.digits{font-size:27px}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="topline">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 11.19 18a19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.08 3.18 2 2 0 0 1 4.07 1h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.05 8.9a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.58 2.8.7A2 2 0 0 1 22 16.92Z"/></svg>
+        </div>
+        <div>
+          <div class="brand-title">تلفن هوشمند</div>
+          <div class="brand-subtitle">شماره‌گیر بی‌سیم ویندوز</div>
+        </div>
+      </div>
+      <div class="net-pill" id="networkPill">آماده اتصال</div>
+    </div>
+
+    <div class="platform-warning" id="platformWarning" hidden>این صفحه فقط برای ویندوز طراحی شده است. آن را با مرورگر Microsoft Edge یا Google Chrome در ویندوز باز کنید.</div>
+
+    <section class="card" aria-label="شماره‌گیر بی‌سیم">
+      <header class="card-head">
+        <h1>اتصال به مکالمه بی‌سیم</h1>
+        <p>کد اتصال را از گوشی میزبان دریافت کنید و وارد شوید.</p>
+      </header>
+
+      <section class="view" id="dialerView">
+        <div class="field-label">کد شش‌رقمی میزبان</div>
+        <div class="display" aria-label="کد واردشده" aria-live="polite">
+          <div class="digits placeholder" id="digitDisplay">— — — — — —</div>
+        </div>
+        <div class="digit-count" id="digitCount">0 / 6</div>
+
+        <div class="keypad" id="keypad" aria-label="صفحه‌کلید شماره‌گیر">
+          <button class="key" type="button" data-digit="1"><strong>1</strong><span>&nbsp;</span></button>
+          <button class="key" type="button" data-digit="2"><strong>2</strong><span>ABC</span></button>
+          <button class="key" type="button" data-digit="3"><strong>3</strong><span>DEF</span></button>
+          <button class="key" type="button" data-digit="4"><strong>4</strong><span>GHI</span></button>
+          <button class="key" type="button" data-digit="5"><strong>5</strong><span>JKL</span></button>
+          <button class="key" type="button" data-digit="6"><strong>6</strong><span>MNO</span></button>
+          <button class="key" type="button" data-digit="7"><strong>7</strong><span>PQRS</span></button>
+          <button class="key" type="button" data-digit="8"><strong>8</strong><span>TUV</span></button>
+          <button class="key" type="button" data-digit="9"><strong>9</strong><span>WXYZ</span></button>
+          <button class="key utility" type="button" data-action="clear"><strong>پاک‌کردن</strong><span>&nbsp;</span></button>
+          <button class="key" type="button" data-digit="0"><strong>0</strong><span>+</span></button>
+          <button class="key utility" type="button" data-action="backspace" aria-label="حذف رقم آخر"><strong>⌫</strong><span>&nbsp;</span></button>
+        </div>
+
+        <button class="connect" id="connectButton" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 11.19 18a19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.08 3.18 2 2 0 0 1 4.07 1h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.05 8.9a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.58 2.8.7A2 2 0 0 1 22 16.92Z"/></svg>
+          اتصال به میزبان
+        </button>
+
+        <div class="note">
+          <strong>این شماره‌گیر فقط برای ورود است.</strong><br>
+          اتاق را در گوشی میزبان بسازید و کد شش‌رقمی نمایش‌داده‌شده را اینجا وارد کنید.<br>
+          <span class="warning">هر دو دستگاه باید به هات‌اسپات و اینترنت متصل باشند.</span>
+        </div>
+      </section>
+
+      <section class="call-view" id="callView" hidden>
+        <div class="call-pill">اتصال به اتاق میزبان</div>
+        <h2>مکالمه بی‌سیم</h2>
+        <div class="call-code" id="callCode">••••••</div>
+        <div class="call-status" id="callStatus" role="status" aria-live="polite">در حال اتصال به میزبان...</div>
+        <div class="mic-wrap">
+          <button class="mic-button" id="micButton" type="button" aria-label="روشن کردن میکروفون" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
+          </button>
+        </div>
+        <div class="mic-label" id="micLabel">میکروفون خاموش</div>
+        <div class="mic-help" id="micHelp">پس از اتصال، دکمه قرمز را بزنید تا بتوانید صحبت کنید.</div>
+        <button class="end-button" id="endButton" type="button">پایان مکالمه</button>
+      </section>
+    </section>
+    <div class="footer">فقط ورود به اتاق مکالمه گوشی میزبان · بدون امکانات دیگر شماره‌گیر</div>
+  </main>
+
+  <audio id="remoteAudio" autoplay playsinline></audio>
+  <div class="toast" id="toast" role="alert" hidden></div>
+
+  <script type="module">
+    import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+    const SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRqf6FWiIWQ_IdYj84nW";
+    const FUNCTION_URL = SUPABASE_URL + "/functions/v1/th-voice-room";
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      realtime: { params: { eventsPerSecond: 25 } }
+    });
+
+    const $ = (id) => document.getElementById(id);
+    const state = {
+      digits: "", busy: false, channel: null, channelJoined: false,
+      credentials: null, peer: null, audioSender: null, localStream: null,
+      remoteDescriptionSet: false, pendingIce: [], offerReceived: false,
+      micEnabled: false, readyTimer: null, heartbeatTimer: null, ending: false
+    };
+
+    const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+    const isWindows = /windows|win32|win64/i.test(String(platform) + " " + navigator.userAgent);
+    if (!isWindows) {
+      $("platformWarning").hidden = false;
+      $("dialerView").hidden = true;
+    }
+
+    function normalizeDigits(value) {
+      const fa = "۰۱۲۳۴۵۶۷۸۹", ar = "٠١٢٣٤٥٦٧٨٩";
+      return String(value).replace(/[۰-۹٠-٩]/g, digit => {
+        const fi = fa.indexOf(digit), ai = ar.indexOf(digit);
+        return String(fi >= 0 ? fi : ai);
+      }).replace(/[^0-9]/g, "");
+    }
+
+    function renderDigits() {
+      const display = $("digitDisplay");
+      display.textContent = state.digits ? state.digits.split("").join(" ") : "— — — — — —";
+      display.classList.toggle("placeholder", !state.digits);
+      $("digitCount").textContent = state.digits.length + " / 6";
+      $("connectButton").disabled = state.digits.length !== 6 || state.busy || !isWindows;
+    }
+
+    function addDigit(value) {
+      if (state.busy || state.digits.length >= 6) return;
+      state.digits += normalizeDigits(value).slice(0, 1);
+      renderDigits();
+    }
+
+    function showToast(message) {
+      const toast = $("toast");
+      toast.textContent = message;
+      toast.hidden = false;
+      clearTimeout(showToast.timer);
+      showToast.timer = setTimeout(() => { toast.hidden = true; }, 4800);
+    }
+
+    function setCallStatus(message) {
+      $("callStatus").textContent = message;
+    }
+
+    function updateNetworkPill() {
+      const pill = $("networkPill");
+      pill.textContent = navigator.onLine ? "شبکه متصل" : "اینترنت قطع است";
+      pill.classList.toggle("offline", !navigator.onLine);
+    }
+    window.addEventListener("online", updateNetworkPill);
+    window.addEventListener("offline", updateNetworkPill);
+    updateNetworkPill();
+
+    async function roomRequest(body, keepalive = false) {
+      const response = await fetch(FUNCTION_URL, {
+        method: "POST",
+        cache: "no-store",
+        keepalive,
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": "Bearer " + SUPABASE_KEY,
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify(body)
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = result.message || result.error || "ارتباط با سرور برقرار نشد.";
+        throw new Error(message);
+      }
+      return result;
+    }
+
+    function friendlyError(error) {
+      const message = String(error && error.message || error || "");
+      if (/room_not_found|کد اتاق پیدا نشد/.test(message)) return "کد اتاق معتبر نیست یا مهلت آن تمام شده است.";
+      if (/room_full|room_already_joined|این اتاق قبلاً/.test(message)) return "این اتاق قبلاً توسط دستگاه دیگری اشغال شده است.";
+      if (/too_many_attempts|تعداد تلاش/.test(message)) return "تعداد تلاش‌ها زیاد است؛ یک دقیقه دیگر دوباره امتحان کنید.";
+      if (/NotAllowedError|Permission denied|permission/i.test(message)) return "اجازه میکروفون یا دسترسی لازم داده نشد. مجوز مرورگر را بررسی کنید.";
+      if (/NotFoundError|DevicesNotFoundError/.test(message)) return "میکروفون در ویندوز پیدا نشد.";
+      if (/secure context|getUserMedia|media devices/i.test(message)) return "برای مکالمه از Chrome یا Edge در نشانی امن HTTPS استفاده کنید.";
+      if (/Failed to fetch|NetworkError|fetch/i.test(message)) return "اتصال اینترنت یا دسترسی به سرور برقرار نیست.";
+      return message || "اتصال انجام نشد. کد و اینترنت را بررسی کنید.";
+    }
+
+    function waitForChannel(channel) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) { settled = true; reject(new Error("مهلت اتصال به کانال مکالمه تمام شد.")); }
+        }, 18000);
+        channel.subscribe((status, error) => {
+          if (settled) return;
+          if (status === "SUBSCRIBED") {
+            settled = true; clearTimeout(timer); resolve();
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            settled = true; clearTimeout(timer); reject(error || new Error("اتصال زنده به اتاق برقرار نشد."));
+          }
+        });
+      });
+    }
+
+    async function sendSignal(event, payload) {
+      if (!state.channel || !state.channelJoined) return;
+      const result = await state.channel.send({ type: "broadcast", event, payload });
+      if (result !== "ok") throw new Error("ارسال پیام اتصال ناموفق بود.");
+    }
+
+    function startReadyPings() {
+      const ping = () => sendSignal("peer-ready", {}).catch(() => {});
+      ping();
+      state.readyTimer = setInterval(ping, 1800);
+    }
+
+    function startHeartbeat() {
+      state.heartbeatTimer = setInterval(() => {
+        if (!state.credentials) return;
+        roomRequest({
+          action: "heartbeat",
+          room_id: state.credentials.room_id,
+          participant_token: state.credentials.participant_token
+        }).catch(() => setCallStatus("ارتباط اینترنت ناپایدار است؛ در حال تلاش مجدد..."));
+      }, 60000);
+    }
+
+    async function joinRoom() {
+      if (!isWindows || state.busy || state.digits.length !== 6) return;
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) {
+        showToast("برای مکالمه از Chrome یا Edge به‌روز در ویندوز و نشانی HTTPS استفاده کنید.");
+        return;
+      }
+      state.busy = true;
+      renderDigits();
+      $("connectButton").textContent = "در حال اتصال...";
+      try {
+        const code = state.digits;
+        const result = await roomRequest({ action: "join", code });
+        state.credentials = {
+          room_id: result.room_id,
+          participant_token: result.participant_token,
+          room_secret: result.room_secret
+        };
+
+        state.channel = supabase.channel("voice-" + result.room_secret, {
+          config: {
+            broadcast: { ack: false, self: false },
+            presence: { enabled: false },
+            private: false
+          }
+        });
+        state.channel
+          .on("broadcast", { event: "offer" }, ({ payload }) => {
+            handleOffer(payload).catch(error => showToast(friendlyError(error)));
+          })
+          .on("broadcast", { event: "ice" }, ({ payload }) => {
+            handleIce(payload).catch(() => {});
+          })
+          .on("broadcast", { event: "hangup" }, () => {
+            finishCall(true, "میزبان مکالمه را پایان داد.");
+          });
+
+        await waitForChannel(state.channel);
+        state.channelJoined = true;
+        $("dialerView").hidden = true;
+        $("callView").hidden = false;
+        $("callCode").textContent = code.split("").join(" ");
+        setCallStatus("به اتاق وارد شدید؛ منتظر پاسخ گوشی میزبان هستیم...");
+        startHeartbeat();
+        startReadyPings();
+      } catch (error) {
+        await cleanupConnection(false);
+        showToast(friendlyError(error));
+      } finally {
+        state.busy = false;
+        $("connectButton").textContent = "اتصال به میزبان";
+        renderDigits();
+      }
+    }
+
+    function ensurePeerConnection() {
+      if (state.peer) return state.peer;
+      const peer = new RTCPeerConnection({
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" }
+        ]
+      });
+      const transceiver = peer.addTransceiver("audio", { direction: "sendrecv" });
+      state.audioSender = transceiver.sender;
+      peer.ontrack = event => {
+        const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
+        $("remoteAudio").srcObject = stream;
+        $("remoteAudio").play().catch(() => setCallStatus("برای شنیدن صدای میزبان، یک‌بار روی صفحه کلیک کنید."));
+      };
+      peer.onicecandidate = event => {
+        if (!event.candidate) return;
+        const candidate = event.candidate;
+        sendSignal("ice", {
+          sdpMid: candidate.sdpMid,
+          sdpMLineIndex: candidate.sdpMLineIndex,
+          sdp: candidate.candidate
+        }).catch(() => {});
+      };
+      peer.oniceconnectionstatechange = () => {
+        const status = peer.iceConnectionState;
+        if (status === "connected" || status === "completed") {
+          setCallStatus("ارتباط صوتی برقرار است.");
+        } else if (status === "checking") {
+          setCallStatus("در حال برقراری ارتباط صوتی...");
+        } else if (status === "disconnected") {
+          setCallStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
+        } else if (status === "failed") {
+          setCallStatus("ارتباط مستقیم برقرار نشد. این نسخه هنوز سرور TURN ندارد.");
+        }
+      };
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === "failed") {
+          setCallStatus("اتصال ناموفق بود؛ شبکه یا محدودیت ارتباط مستقیم را بررسی کنید.");
+        }
+      };
+      state.peer = peer;
+      $("micButton").disabled = false;
+      return peer;
+    }
+
+    async function handleOffer(payload) {
+      if (state.offerReceived || !payload || !payload.sdp || !payload.type) return;
+      state.offerReceived = true;
+      clearInterval(state.readyTimer);
+      state.readyTimer = null;
+      setCallStatus("گوشی میزبان پاسخ داد؛ در حال آماده‌سازی مکالمه...");
+      const peer = ensurePeerConnection();
+      await peer.setRemoteDescription(new RTCSessionDescription({
+        type: payload.type,
+        sdp: payload.sdp
+      }));
+      state.remoteDescriptionSet = true;
+      await flushPendingIce();
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      await sendSignal("answer", {
+        type: peer.localDescription.type,
+        sdp: peer.localDescription.sdp
+      });
+      setCallStatus("در حال تکمیل ارتباط صوتی...");
+    }
+
+    async function handleIce(payload) {
+      if (!payload || !payload.sdp) return;
+      if (!state.peer || !state.remoteDescriptionSet) {
+        state.pendingIce.push(payload);
+        return;
+      }
+      await state.peer.addIceCandidate(new RTCIceCandidate({
+        candidate: payload.sdp,
+        sdpMid: payload.sdpMid || "audio",
+        sdpMLineIndex: Number.isInteger(payload.sdpMLineIndex) ? payload.sdpMLineIndex : 0
+      }));
+    }
+
+    async function flushPendingIce() {
+      if (!state.peer || !state.remoteDescriptionSet) return;
+      const pending = state.pendingIce.splice(0);
+      for (const payload of pending) {
+        try {
+          await state.peer.addIceCandidate(new RTCIceCandidate({
+            candidate: payload.sdp,
+            sdpMid: payload.sdpMid || "audio",
+            sdpMLineIndex: Number.isInteger(payload.sdpMLineIndex) ? payload.sdpMLineIndex : 0
+          }));
+        } catch (_) {}
+      }
+    }
+
+    function updateMicUi() {
+      const button = $("micButton");
+      button.classList.toggle("active", state.micEnabled);
+      button.setAttribute("aria-pressed", String(state.micEnabled));
+      button.setAttribute("aria-label", state.micEnabled ? "خاموش کردن میکروفون" : "روشن کردن میکروفون");
+      $("micLabel").textContent = state.micEnabled ? "میکروفون روشن است" : "میکروفون خاموش";
+      $("micHelp").textContent = state.micEnabled
+        ? "صدای شما برای گوشی میزبان ارسال می‌شود. برای قطع صدا دوباره دکمه را بزنید."
+        : "برای صحبت، دکمه قرمز را بزنید. میکروفون در حالت عادی خاموش است.";
+    }
+
+    async function toggleMic() {
+      if (!state.audioSender || !state.peer) return;
+      $("micButton").disabled = true;
+      try {
+        if (state.micEnabled) {
+          await state.audioSender.replaceTrack(null);
+          if (state.localStream) state.localStream.getTracks().forEach(track => track.stop());
+          state.localStream = null;
+          state.micEnabled = false;
+        } else {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false
+          });
+          const track = stream.getAudioTracks()[0];
+          if (!track) throw new Error("میکروفون در ویندوز پیدا نشد.");
+          await state.audioSender.replaceTrack(track);
+          state.localStream = stream;
+          state.micEnabled = true;
+        }
+        updateMicUi();
+      } catch (error) {
+        showToast(friendlyError(error));
+      } finally {
+        $("micButton").disabled = !state.audioSender;
+      }
+    }
+
+    async function cleanupConnection(notifyPeer) {
+      clearInterval(state.readyTimer);
+      clearInterval(state.heartbeatTimer);
+      state.readyTimer = null;
+      state.heartbeatTimer = null;
+
+      if (notifyPeer && state.channelJoined) {
+        try { await sendSignal("hangup", {}); } catch (_) {}
+      }
+      if (state.credentials) {
+        try {
+          await roomRequest({
+            action: "leave",
+            room_id: state.credentials.room_id,
+            participant_token: state.credentials.participant_token
+          });
+        } catch (_) {}
+      }
+      if (state.channel) {
+        try { await supabase.removeChannel(state.channel); } catch (_) {}
+      }
+      if (state.peer) {
+        try { state.peer.close(); } catch (_) {}
+      }
+      if (state.localStream) state.localStream.getTracks().forEach(track => track.stop());
+      $("remoteAudio").srcObject = null;
+      state.channel = null;
+      state.channelJoined = false;
+      state.credentials = null;
+      state.peer = null;
+      state.audioSender = null;
+      state.localStream = null;
+      state.remoteDescriptionSet = false;
+      state.pendingIce = [];
+      state.offerReceived = false;
+      state.micEnabled = false;
+      updateMicUi();
+      $("micButton").disabled = true;
+    }
+
+    async function finishCall(remote, message) {
+      if (state.ending) return;
+      state.ending = true;
+      if (message) showToast(message);
+      await cleanupConnection(!remote);
+      $("callView").hidden = true;
+      $("dialerView").hidden = false;
+      state.digits = "";
+      state.ending = false;
+      renderDigits();
+    }
+
+    $("keypad").addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button || state.busy || !isWindows) return;
+      if (button.dataset.digit) addDigit(button.dataset.digit);
+      if (button.dataset.action === "clear") { state.digits = ""; renderDigits(); }
+      if (button.dataset.action === "backspace") { state.digits = state.digits.slice(0, -1); renderDigits(); }
+    });
+    $("connectButton").addEventListener("click", joinRoom);
+    $("micButton").addEventListener("click", toggleMic);
+    $("endButton").addEventListener("click", () => finishCall(false, "از اتاق مکالمه خارج شدید."));
+
+    document.addEventListener("keydown", event => {
+      if ($("dialerView").hidden || !isWindows || state.busy) return;
+      if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        addDigit(event.key);
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        state.digits = state.digits.slice(0, -1);
+        renderDigits();
+      } else if (event.key === "Escape") {
+        state.digits = "";
+        renderDigits();
+      } else if (event.key === "Enter" && state.digits.length === 6) {
+        joinRoom();
+      }
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (state.credentials) {
+        fetch(FUNCTION_URL, {
+          method: "POST",
+          keepalive: true,
+          headers: {
+            "apikey": SUPABASE_KEY,
+            "Authorization": "Bearer " + SUPABASE_KEY,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            action: "leave",
+            room_id: state.credentials.room_id,
+            participant_token: state.credentials.participant_token
+          })
+        }).catch(() => {});
+      }
+      clearInterval(state.readyTimer);
+      clearInterval(state.heartbeatTimer);
+      if (state.localStream) state.localStream.getTracks().forEach(track => track.stop());
+      if (state.peer) state.peer.close();
+      if (state.channel) state.channel.unsubscribe();
+    });
+
+    renderDigits();
+    updateMicUi();
+  </script>
+</body>
+</html>

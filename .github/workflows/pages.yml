@@ -35,6 +35,7 @@ jobs:
           for source, output in [
               ("site/index.html", "/tmp/telefon-hooshmand-dashboard.mjs"),
               ("site/api/download/index.html", "/tmp/telefon-hooshmand-download.mjs"),
+              ("site/windows/play/index.html", "/tmp/telefon-hooshmand-windows-play.mjs"),
           ]:
               html = Path(source).read_text(encoding="utf-8")
               match = re.search(r'<script type="module">([\s\S]*?)</script>', html)
@@ -44,6 +45,7 @@ jobs:
           PY
           node --check /tmp/telefon-hooshmand-dashboard.mjs
           node --check /tmp/telefon-hooshmand-download.mjs
+          node --check /tmp/telefon-hooshmand-windows-play.mjs
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
