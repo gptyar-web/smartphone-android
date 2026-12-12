@@ -37,7 +37,7 @@ jobs:
           for weight in Regular Bold; do
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/fonts/ttf/Vazirmatn-${weight}.ttf" -o "app/src/main/assets/fonts/Vazirmatn-${weight}.ttf"
           done
-      - run: gradle --no-daemon --stacktrace lintDebug testDebugUnitTest assembleDebug
+      - run: gradle --no-daemon --stacktrace --continue lintDebug testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v4
         if: always()
         with:
