@@ -56,6 +56,7 @@ import com.telefonhooshmand.app.network.JsonApi;
 import com.telefonhooshmand.app.updates.ReleasePolicy;
 import com.telefonhooshmand.app.security.FileIntegrity;
 import com.telefonhooshmand.app.utils.ActivityWorkers;
+import com.telefonhooshmand.app.storage.BackupStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -94,6 +95,9 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.ExecutorService downloadWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private void runIo(Runnable task) {
         if(!workers.submit(task)&&!isDestroyed()&&!isFinishing())toast("درخواست‌های زیادی در حال پردازش است. دوباره تلاش کنید.");
+    }
+    private void postUi(Runnable task) {
+        runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())task.run();});
     }
     private SharedPreferences prefs;
     private Typeface vazir, vazirBold;
@@ -174,7 +178,6 @@ public class MainActivity extends Activity {
         showDialer();
         updateLockVisibility();
         loadRemoteSettings();
-        loadCreatorName();
         loadShortcuts();
         recordTelemetry("app_opened", 0, 0, null);
         if (prefs.getBoolean("auto_updates", true)) checkForUpdates(false);
@@ -561,7 +564,7 @@ public class MainActivity extends Activity {
         runIo(()->{
             try {
                 JSONArray rows = requestJsonArray(SHORTCUTS_URL);
-                runOnUiThread(() -> {
+                postUi(() -> {
                     if (!isCurrentCommand(request, original)) return;
                     shortcuts = rows;
                     String packageName = findShortcut(code);
@@ -569,7 +572,7 @@ public class MainActivity extends Activity {
                     else launchTarget(packageName, code);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> {
+                postUi(() -> {
                     if (!isCurrentCommand(request, original)) return;
                     shortcuts = new JSONArray();
                     toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
@@ -1305,12 +1308,12 @@ public class MainActivity extends Activity {
                 loaded.add(o);
             }
         } catch (Exception e) {
-            runOnUiThread(()->{if(generation==contactsGeneration&&!isDestroyed()&&"contacts".equals(currentPage)){
+            postUi(()->{if(generation==contactsGeneration&&!isDestroyed()&&"contacts".equals(currentPage)){
                 list.removeAllViews();addText(list,"خواندن مخاطبین انجام نشد.",13,muted(),false);
             }});
             return;
         }
-        runOnUiThread(()->{
+        postUi(()->{
             if(generation!=contactsGeneration||isDestroyed()||isFinishing()||!"contacts".equals(currentPage))return;
             contacts.clear();contacts.addAll(loaded);
             renderContacts(list,search.getText().toString());
@@ -1444,8 +1447,8 @@ public class MainActivity extends Activity {
             try{
                 JSONObject p=supportPayload("create");p.put("subject",subject.trim());p.put("message",message.trim());
                 JSONObject result=postJson(SUPPORT_FUNCTION,p);
-                runOnUiThread(()->{toast("پیام شما برای مدیر ارسال شد.");showSupportScreen();});
-            }catch(Exception e){runOnUiThread(()->toast("ارسال پیام انجام نشد: "+e.getMessage()));}
+                postUi(()->{toast("پیام شما برای مدیر ارسال شد.");showSupportScreen();});
+            }catch(Exception e){postUi(()->toast("ارسال پیام انجام نشد: "+e.getMessage()));}
         });
     }
     private void loadSupportTickets(LinearLayout list,TextView status) {
@@ -1458,7 +1461,7 @@ public class MainActivity extends Activity {
                 JSONObject result=postJson(SUPPORT_FUNCTION,p);
                 JSONArray rows=result.optJSONArray("tickets"); if(rows==null)rows=new JSONArray();
                 JSONArray finalRows=rows;
-                runOnUiThread(()->{
+                postUi(()->{
                     if(generation!=supportGeneration||isDestroyed()||!"support".equals(currentPage))return;
                     if(offset==0)list.removeAllViews();status.setText((offset+finalRows.length())+" درخواست نمایش داده شده");
                     if(finalRows.length()==0)addText(list,"هنوز درخواستی ثبت نکرده‌اید.",12,muted(),false);
@@ -1472,7 +1475,7 @@ public class MainActivity extends Activity {
                         loadSupportTicketPage(list,status,offset+finalRows.length(),generation);
                     });
                 });
-            }catch(Exception e){runOnUiThread(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
+            }catch(Exception e){postUi(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
         });
     }
     private String supportStatus(String s){if("answered".equals(s))return "پاسخ داده شده";if("in_progress".equals(s))return "در حال بررسی";if("closed".equals(s))return "بسته شده";return "در انتظار پاسخ";}
@@ -1495,11 +1498,11 @@ public class MainActivity extends Activity {
                     if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null&&ticketId.equals(t.optString("id"))){selected=t;break;}}
                 }
                 final JSONObject ticket=selected;
-                runOnUiThread(()->{
+                postUi(()->{
                     if(generation!=supportGeneration||isDestroyed()||!page.equals(currentPage))return;
                     renderSupportConversation(ticketId,title,ticket,offset);
                 });
-            }catch(Exception e){runOnUiThread(()->{if(generation==supportGeneration&&!isDestroyed())toast("گفت‌وگو دریافت نشد.");});}
+            }catch(Exception e){postUi(()->{if(generation==supportGeneration&&!isDestroyed())toast("گفت‌وگو دریافت نشد.");});}
         });
     }
     private void renderSupportConversation(String ticketId,String title,JSONObject ticket,int offset) {
@@ -1530,15 +1533,15 @@ public class MainActivity extends Activity {
     private void sendSupportReply(String ticketId,String message) {
         if(message.trim().isEmpty()||message.trim().length()>4000){toast("متن پاسخ را در محدوده مجاز وارد کنید.");return;}
         runIo(()->{
-            try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
-            catch(Exception e){runOnUiThread(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
+            try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);postUi(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
+            catch(Exception e){postUi(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
         });
     }
     private void closeSupportTicket(String ticketId) {
         new AlertDialog.Builder(this).setTitle("بستن درخواست").setMessage("این گفت‌وگو بسته شود؟ پس از بستن، امکان ارسال پاسخ جدید وجود نخواهد داشت.")
             .setPositiveButton("بستن درخواست",(d,w)->runIo(()->{
-                try{JSONObject p=supportPayload("close");p.put("ticket_id",ticketId);postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->{toast("درخواست بسته شد.");showSupportScreen();});}
-                catch(Exception e){runOnUiThread(()->toast("بستن درخواست ناموفق بود: "+e.getMessage()));}
+                try{JSONObject p=supportPayload("close");p.put("ticket_id",ticketId);postJson(SUPPORT_FUNCTION,p);postUi(()->{toast("درخواست بسته شد.");showSupportScreen();});}
+                catch(Exception e){postUi(()->toast("بستن درخواست ناموفق بود: "+e.getMessage()));}
             })).setNegativeButton("انصراف",null).show();
     }
 
@@ -1551,7 +1554,7 @@ public class MainActivity extends Activity {
         runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,published_at,target_channel,min_version_code,max_version_code&is_published=eq.true&order=published_at.desc&limit=30");
-                runOnUiThread(()->{
+                postUi(()->{
                     c.removeAllViews();
                     int shown=0;
                     for(int i=0;i<rows.length();i++){
@@ -1568,13 +1571,9 @@ public class MainActivity extends Activity {
                     }
                     if(shown==0)addText(c,"اطلاعیه‌ای برای نسخه و کانال فعلی منتشر نشده است.",12,muted(),false);
                 });
-            }catch(Exception e){runOnUiThread(()->addText(c,"دریافت اطلاعیه‌ها ناموفق بود.",12,muted(),false));}
+            }catch(Exception e){postUi(()->addText(c,"دریافت اطلاعیه‌ها ناموفق بود.",12,muted(),false));}
         });
     }
-
-    private static final String[] BACKUP_BOOLEANS = {"light_theme","vibration","key_sound","wifi_only","auto_updates","beta_channel","announcements_enabled"};
-    private static final String[] BACKUP_INTS = {"key_size","digit_style","background_style"};
-    private static final int MAX_BACKUP_BYTES = 512 * 1024;
 
     private void createBackup() {
         new AlertDialog.Builder(this).setTitle("پشتیبان‌گیری")
@@ -1583,66 +1582,35 @@ public class MainActivity extends Activity {
     }
 
     private void writeBackup() {
-        try{
-            JSONObject backup=new JSONObject();
-            backup.put("schema_version",1);
-            for(String key:BACKUP_BOOLEANS) if(prefs.contains(key)) backup.put(key,prefs.getBoolean(key,false));
-            for(String key:BACKUP_INTS) if(prefs.contains(key)) backup.put(key,prefs.getInt(key,0));
-            for(String key:new String[]{"history","favorites"}) if(prefs.contains(key)) backup.put(key,prefs.getString(key,"[]"));
-            File dir=new File(getExternalFilesDir(null),"backups");if(!dir.exists())dir.mkdirs();
-            File file=new File(dir,"telefon-hooshmand-settings.json");
-            try(FileOutputStream out=new FileOutputStream(file)){out.write(backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
-            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",file);
-            Intent share=new Intent(Intent.ACTION_SEND);share.setType("application/json");share.putExtra(Intent.EXTRA_STREAM,uri);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(share,"پشتیبان‌گیری از تنظیمات"));
-        }catch(Exception e){toast("تهیه نسخه پشتیبان ناموفق بود.");}
+        runIo(()->{
+            try{
+                JSONObject backup=BackupStore.exportSettings(prefs);
+                File base=getExternalFilesDir(null);
+                if(base==null)throw new IllegalStateException("storage unavailable");
+                File dir=new File(base,"backups");
+                if(!dir.exists()&&!dir.mkdirs())throw new IllegalStateException("storage unavailable");
+                File file=new File(dir,"telefon-hooshmand-settings.json");
+                try(FileOutputStream out=new FileOutputStream(file)){out.write(backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+                Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",file);
+                postUi(()->{
+                    if(isLockEnabled()&&!lockAuthenticated)return;
+                    Intent share=new Intent(Intent.ACTION_SEND);share.setType("application/json");share.putExtra(Intent.EXTRA_STREAM,uri);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share,"پشتیبان‌گیری از تنظیمات"));
+                });
+            }catch(Exception e){postUi(()->toast("تهیه نسخه پشتیبان ناموفق بود."));}
+        });
     }
     private void chooseBackup() {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);
         try{startActivityForResult(i,REQUEST_RESTORE);}catch(Exception e){toast("انتخاب فایل پشتیبان ممکن نیست.");}
     }
     private void restoreBackup(Uri uri) {
-        try(InputStream in=getContentResolver().openInputStream(uri)){
-            if(in==null)throw new IllegalArgumentException("empty backup");
-            ByteArrayOutputStream data=new ByteArrayOutputStream();
-            byte[] buf=new byte[8192];int count;
-            while((count=in.read(buf))!=-1){
-                if(data.size()+count>MAX_BACKUP_BYTES)throw new IllegalArgumentException("backup too large");
-                data.write(buf,0,count);
-            }
-            JSONObject b=new JSONObject(new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
-            if(b.has("schema_version") && (!(b.get("schema_version") instanceof Integer) || b.getInt("schema_version")!=1))
-                throw new IllegalArgumentException("unsupported backup schema");
-            SharedPreferences.Editor ed=prefs.edit();
-            for(String k:BACKUP_BOOLEANS) if(b.has(k)){
-                Object v=b.get(k); if(!(v instanceof Boolean))throw new IllegalArgumentException(k);
-                ed.putBoolean(k,(Boolean)v);
-            }
-            for(String k:BACKUP_INTS) if(b.has(k)){
-                Object v=b.get(k);if(!(v instanceof Integer))throw new IllegalArgumentException(k);
-                int n=(Integer)v;
-                if("key_size".equals(k)?(n<58||n>82):(n<0||n>2))throw new IllegalArgumentException(k);
-                ed.putInt(k,n);
-            }
-            for(String k:new String[]{"history","favorites"}) if(b.has(k)){
-                Object v=b.get(k);if(!(v instanceof String))throw new IllegalArgumentException(k);
-                JSONArray rows=new JSONArray((String)v);
-                if(rows.length()>1000)throw new IllegalArgumentException(k);
-                for(int i=0;i<rows.length();i++){
-                    JSONObject row=rows.getJSONObject(i);
-                    if("history".equals(k)){
-                        if(!(row.opt("value") instanceof String)||!(row.opt("action") instanceof String)
-                            ||!(row.opt("at") instanceof Number)||row.optString("value").length()>256
-                            ||row.optString("action").length()>256)throw new IllegalArgumentException(k);
-                    }else if(!(row.opt("name") instanceof String)||!(row.opt("number") instanceof String)
-                            ||row.optString("name").length()>512||row.optString("number").length()>256)
-                        throw new IllegalArgumentException(k);
-                }
-                ed.putString(k,rows.toString());
-            }
-            // Unrecognized keys and legacy credentials/security settings are never restored.
-            ed.apply();toast("تنظیمات بازیابی شد.");showSettingsScreen();
-        }catch(Exception e){toast("فایل پشتیبان معتبر نیست.");}
+        runIo(()->{
+            try{
+                BackupStore.restore(prefs,getContentResolver().openInputStream(uri));
+                postUi(()->{toast("تنظیمات بازیابی شد.");if(!isLockEnabled()||lockAuthenticated)showSettingsScreen();});
+            }catch(Exception e){postUi(()->toast("فایل پشتیبان معتبر نیست."));}
+        });
     }
     private void showDeviceLock() {
         if (lockPromptShown || !isLockEnabled()) return;
@@ -1676,8 +1644,9 @@ public class MainActivity extends Activity {
                     final boolean maintenance=o.optBoolean("maintenance_mode",false);
                     final JSONObject flags=o.optJSONObject("feature_flags");
                     final String m=o.optString("maintenance_message","برنامه موقتاً در حال بروزرسانی است.");
-                    runOnUiThread(()->{
+                    postUi(()->{
                         if(isFinishing()||isDestroyed())return;
+                        if(creatorDisplay!=null&&infoScreenVisible)creatorDisplay.setText(creatorName.isEmpty()?"نام سازنده ثبت نشده است":creatorName);
                         boolean newlyActive=maintenance&&!maintenanceActive;
                         maintenanceActive=maintenance;
                         voiceFeatureEnabled=flags==null||flags.optBoolean("voice_enabled",true);
@@ -1689,20 +1658,11 @@ public class MainActivity extends Activity {
             }catch(Exception ignored){}
         });
     }
-    private void loadCreatorName() {
-        runIo(()->{
-            try{
-                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description&id=eq.1");
-                if(rows.length()>0){JSONObject o=rows.getJSONObject(0);creatorName=(o.optString("creator_first_name","")+" "+o.optString("creator_last_name","")).trim();appDescription=o.optString("app_description",appDescription);}
-                runOnUiThread(()->{if(creatorDisplay!=null&&infoScreenVisible)creatorDisplay.setText(creatorName.isEmpty()?"نام سازنده ثبت نشده است":creatorName);});
-            }catch(Exception ignored){}
-        });
-    }
     private void loadShortcuts() {
         runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SHORTCUTS_URL);
-                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) shortcuts=rows; });
+                postUi(() -> { if (!isFinishing() && !isDestroyed()) shortcuts=rows; });
             }catch(Exception ignored){}
         });
     }
@@ -1720,7 +1680,7 @@ public class MainActivity extends Activity {
                     int max=o.optInt("max_version_code",0);if(max>0&&BuildConfig.VERSION_CODE>max)continue;
                     String id=o.optString("id");if(id.isEmpty()||java.util.Arrays.asList(seen.split("\\|")).contains(id))continue;
                     String title=o.optString("title"),body=o.optString("body");
-                    runOnUiThread(()->{
+                    postUi(()->{
                         if(isFinishing()||isDestroyed()||!prefs.getBoolean("announcements_enabled",true)||(isLockEnabled()&&!lockAuthenticated))return;
                         String currentSeen=prefs.getString("seen_announcements","");
                         java.util.LinkedHashSet<String> ids=new java.util.LinkedHashSet<>(java.util.Arrays.asList(currentSeen.split("\\|")));
@@ -1777,11 +1737,11 @@ public class MainActivity extends Activity {
                     candidates.add(new ReleasePolicy.Candidate<>(r,r.optString("channel","stable"),r.optInt("version_code",0),r.optInt("min_supported_version_code",1),r.optInt("rollout_percent",100)));
                 }
                 JSONObject candidate=ReleasePolicy.choose(candidates,"beta".equals(channel),BuildConfig.VERSION_CODE,ReleasePolicy.bucket(installId));
-                if(candidate==null){if(manual)runOnUiThread(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
+                if(candidate==null){if(manual)postUi(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
                 JSONObject selected=candidate;
                 recordTelemetry("update_available",BuildConfig.VERSION_CODE,selected.optInt("version_code"),null);
-                runOnUiThread(()->showUpdateDialog(selected));
-            }catch(Exception e){if(manual)runOnUiThread(()->toast("بررسی بروزرسانی انجام نشد. اتصال اینترنت را بررسی کنید."));}
+                postUi(()->showUpdateDialog(selected));
+            }catch(Exception e){if(manual)postUi(()->toast("بررسی بروزرسانی انجام نشد. اتصال اینترنت را بررسی کنید."));}
         });
     }
     private boolean isWifiConnected() {
@@ -1873,7 +1833,7 @@ public class MainActivity extends Activity {
                                 if(prefs.getBoolean("wifi_only",false)&&(!wifiOnly||!isWifiConnected()))throw new IllegalStateException("اتصال Wi-Fi تغییر کرد.");
                                 if(done+n>MAX_APK_BYTES||(total>=0&&done+n>total))throw new IllegalStateException("اندازه فایل نامعتبر است.");
                                 out.write(buf,0,n);done+=n;
-                                if(total>0){int pct=(int)(done*100/total);runOnUiThread(()->{if(!isDestroyed())progress.setProgress(pct);});}
+                                if(total>0){int pct=(int)(done*100/total);postUi(()->{if(!isDestroyed())progress.setProgress(pct);});}
                             }
                             out.flush();
                             if(total>=0&&done!=total)throw new IllegalStateException("دانلود ناقص است.");
@@ -1892,7 +1852,7 @@ public class MainActivity extends Activity {
             }catch(Exception e){failure=e;if(target!=null)target.delete();}
             finally{DOWNLOAD_ACTIVE.set(false);}
             File downloaded=target;Exception error=failure;
-            runOnUiThread(()->{
+            postUi(()->{
                 if(isDestroyed()||isFinishing())return;
                 if(progress.isShowing())progress.dismiss();
                 if(error!=null||downloaded==null){updateDialogShown=false;recordTelemetry("update_failed",BuildConfig.VERSION_CODE,release.optInt("version_code"),error==null?null:error.getClass().getSimpleName());toast("دریافت یا بررسی فایل بروزرسانی ناموفق بود: "+(error==null?"خطای نامشخص":error.getMessage()));return;}
