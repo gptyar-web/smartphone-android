@@ -52,6 +52,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+import com.telefonhooshmand.app.network.JsonApi;
+import com.telefonhooshmand.app.updates.ReleasePolicy;
+import com.telefonhooshmand.app.security.FileIntegrity;
+import com.telefonhooshmand.app.utils.ActivityWorkers;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -85,6 +89,12 @@ public class MainActivity extends Activity {
     private static final int REQUEST_VOICE_MIC = 4106;
     private static final String ANNOUNCEMENT_CHANNEL = "telefon_hooshmand_announcements";
 
+    private final JsonApi api = new JsonApi(SUPABASE_URL,SUPABASE_KEY);
+    private final ActivityWorkers workers = new ActivityWorkers();
+    private final java.util.concurrent.ExecutorService downloadWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private void runIo(Runnable task) {
+        if(!workers.submit(task)&&!isDestroyed()&&!isFinishing())toast("درخواست‌های زیادی در حال پردازش است. دوباره تلاش کنید.");
+    }
     private SharedPreferences prefs;
     private Typeface vazir, vazirBold;
     private final StringBuilder enteredNumber = new StringBuilder();
@@ -548,7 +558,7 @@ public class MainActivity extends Activity {
         // Never fall back to hardcoded package shortcuts if an administrator disables one.
         final String code = value;
         final String original = enteredNumber.toString();
-        new Thread(() -> {
+        runIo(()->{
             try {
                 JSONArray rows = requestJsonArray(SHORTCUTS_URL);
                 runOnUiThread(() -> {
@@ -565,7 +575,7 @@ public class MainActivity extends Activity {
                     toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
                 });
             }
-        }).start();
+        });
     }
 
     private boolean isCurrentCommand(long request, String original) {
@@ -1115,6 +1125,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        workers.close();
+        downloadWorker.shutdown();
         voiceGeneration++;
         contactsGeneration++;
         if (voiceRoomClient != null) {
@@ -1275,7 +1287,7 @@ public class MainActivity extends Activity {
         LinearLayout list = column(sc);
         addText(list,"در حال دریافت مخاطبین...",13,muted(),false);
         setContentView(root);
-        new Thread(()->{
+        runIo(()->{
         ArrayList<JSONObject> loaded=new ArrayList<>();
         java.util.HashSet<String> seen=new java.util.HashSet<>();
         try (Cursor cursor = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -1303,7 +1315,7 @@ public class MainActivity extends Activity {
             contacts.clear();contacts.addAll(loaded);
             renderContacts(list,search.getText().toString());
         });
-        }).start();
+        });
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int st,int count,int after) {}
             public void onTextChanged(CharSequence s,int st,int before,int count) { renderContacts(list,s.toString()); }
@@ -1424,33 +1436,23 @@ public class MainActivity extends Activity {
         JSONObject o=new JSONObject();o.put("action",action);o.put("installation_id",installId);o.put("access_token",supportToken);return o;
     }
     private JSONObject postJson(String endpoint, JSONObject body) throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(endpoint).openConnection();
-        c.setRequestMethod("POST");c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setDoOutput(true);
-        c.setRequestProperty("apikey",SUPABASE_KEY);c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        byte[] bytes=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        try(OutputStream out=c.getOutputStream()){out.write(bytes);}
-        int status=c.getResponseCode();
-        InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
-        JSONObject result=new JSONObject(new String(readAll(in),java.nio.charset.StandardCharsets.UTF_8));
-        c.disconnect();
-        if(status<200||status>=300)throw new IllegalStateException(result.optString("error","خطای ارتباط با سرور"));
-        return result;
+        return api.post(endpoint,body);
     }
     private void createSupportTicket(String subject,String message) {
         if(subject.trim().isEmpty()||message.trim().isEmpty()||subject.trim().length()>120||message.trim().length()>4000){toast("موضوع و متن پیام را کامل و در محدوده مجاز وارد کنید.");return;}
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONObject p=supportPayload("create");p.put("subject",subject.trim());p.put("message",message.trim());
                 JSONObject result=postJson(SUPPORT_FUNCTION,p);
                 runOnUiThread(()->{toast("پیام شما برای مدیر ارسال شد.");showSupportScreen();});
             }catch(Exception e){runOnUiThread(()->toast("ارسال پیام انجام نشد: "+e.getMessage()));}
-        }).start();
+        });
     }
     private void loadSupportTickets(LinearLayout list,TextView status) {
         loadSupportTicketPage(list,status,0,++supportGeneration);
     }
     private void loadSupportTicketPage(LinearLayout list,TextView status,int offset,long generation) {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONObject p=supportPayload("list");p.put("offset",offset);p.put("limit",25);p.put("include_messages",false);
                 JSONObject result=postJson(SUPPORT_FUNCTION,p);
@@ -1471,7 +1473,7 @@ public class MainActivity extends Activity {
                     });
                 });
             }catch(Exception e){runOnUiThread(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
-        }).start();
+        });
     }
     private String supportStatus(String s){if("answered".equals(s))return "پاسخ داده شده";if("in_progress".equals(s))return "در حال بررسی";if("closed".equals(s))return "بسته شده";return "در انتظار پاسخ";}
     private void showSupportConversation(String ticketId,String title) {
@@ -1480,7 +1482,7 @@ public class MainActivity extends Activity {
     private void showSupportConversationPage(String ticketId,String title,int offset) {
         final long generation=++supportGeneration;
         final String page=currentPage;
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONObject selected;
                 try{
@@ -1498,7 +1500,7 @@ public class MainActivity extends Activity {
                     renderSupportConversation(ticketId,title,ticket,offset);
                 });
             }catch(Exception e){runOnUiThread(()->{if(generation==supportGeneration&&!isDestroyed())toast("گفت‌وگو دریافت نشد.");});}
-        }).start();
+        });
     }
     private void renderSupportConversation(String ticketId,String title,JSONObject ticket,int offset) {
         if(ticket==null){toast("درخواست پیدا نشد.");return;}
@@ -1527,17 +1529,17 @@ public class MainActivity extends Activity {
     }
     private void sendSupportReply(String ticketId,String message) {
         if(message.trim().isEmpty()||message.trim().length()>4000){toast("متن پاسخ را در محدوده مجاز وارد کنید.");return;}
-        new Thread(()->{
+        runIo(()->{
             try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
             catch(Exception e){runOnUiThread(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
-        }).start();
+        });
     }
     private void closeSupportTicket(String ticketId) {
         new AlertDialog.Builder(this).setTitle("بستن درخواست").setMessage("این گفت‌وگو بسته شود؟ پس از بستن، امکان ارسال پاسخ جدید وجود نخواهد داشت.")
-            .setPositiveButton("بستن درخواست",(d,w)->new Thread(()->{
+            .setPositiveButton("بستن درخواست",(d,w)->runIo(()->{
                 try{JSONObject p=supportPayload("close");p.put("ticket_id",ticketId);postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->{toast("درخواست بسته شد.");showSupportScreen();});}
                 catch(Exception e){runOnUiThread(()->toast("بستن درخواست ناموفق بود: "+e.getMessage()));}
-            }).start()).setNegativeButton("انصراف",null).show();
+            })).setNegativeButton("انصراف",null).show();
     }
 
     private void showAnnouncementsScreen() {
@@ -1546,7 +1548,7 @@ public class MainActivity extends Activity {
         ScrollView sc=scroll(root);LinearLayout c=column(sc);
         addText(c,"اطلاعیه‌های رسمی تلفن هوشمند",16,fg(),true);
         setContentView(root);
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,published_at,target_channel,min_version_code,max_version_code&is_published=eq.true&order=published_at.desc&limit=30");
                 runOnUiThread(()->{
@@ -1567,7 +1569,7 @@ public class MainActivity extends Activity {
                     if(shown==0)addText(c,"اطلاعیه‌ای برای نسخه و کانال فعلی منتشر نشده است.",12,muted(),false);
                 });
             }catch(Exception e){runOnUiThread(()->addText(c,"دریافت اطلاعیه‌ها ناموفق بود.",12,muted(),false));}
-        }).start();
+        });
     }
 
     private static final String[] BACKUP_BOOLEANS = {"light_theme","vibration","key_sound","wifi_only","auto_updates","beta_channel","announcements_enabled"};
@@ -1661,7 +1663,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadRemoteSettings() {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description,support_email,maintenance_mode,maintenance_message,support_enabled,feature_flags&id=eq.1");
                 if(rows.length()>0){
@@ -1685,28 +1687,28 @@ public class MainActivity extends Activity {
                     });
                 }
             }catch(Exception ignored){}
-        }).start();
+        });
     }
     private void loadCreatorName() {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description&id=eq.1");
                 if(rows.length()>0){JSONObject o=rows.getJSONObject(0);creatorName=(o.optString("creator_first_name","")+" "+o.optString("creator_last_name","")).trim();appDescription=o.optString("app_description",appDescription);}
                 runOnUiThread(()->{if(creatorDisplay!=null&&infoScreenVisible)creatorDisplay.setText(creatorName.isEmpty()?"نام سازنده ثبت نشده است":creatorName);});
             }catch(Exception ignored){}
-        }).start();
+        });
     }
     private void loadShortcuts() {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SHORTCUTS_URL);
                 runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) shortcuts=rows; });
             }catch(Exception ignored){}
-        }).start();
+        });
     }
     private void loadAnnouncements() {
         if(!prefs.getBoolean("announcements_enabled",true))return;
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,target_channel,min_version_code,max_version_code&is_published=eq.true&order=published_at.desc&limit=20");
                 String seen=prefs.getString("seen_announcements","");
@@ -1733,7 +1735,7 @@ public class MainActivity extends Activity {
                     break;
                 }
             }catch(Exception ignored){}
-        }).start();
+        });
     }
 
     private void postAnnouncementNotification(String title,String body) {
@@ -1765,29 +1767,22 @@ public class MainActivity extends Activity {
             if(manual)toast("برای بررسی بروزرسانی، به Wi-Fi متصل شوید.");
             return;
         }
-        new Thread(()->{
+        runIo(()->{
             try{
                 String channel=prefs.getBoolean("beta_channel",false)?"beta":"stable";
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_releases?select=version_name,version_code,release_notes,update_policy,apk_object_path,min_supported_version_code,rollout_percent,channel,apk_sha256&is_published=eq.true&order=version_code.desc&limit=30");
-                JSONObject candidate=null;
-                int bucket=((installId.hashCode() % 100) + 100) % 100;
-                for(String desired : "beta".equals(channel) ? new String[]{"beta","stable"} : new String[]{"stable"}){
-                    for(int i=0;i<rows.length();i++){
-                        JSONObject r=rows.optJSONObject(i);if(r==null)continue;
-                        if(!desired.equals(r.optString("channel","stable")))continue;
-                        int code=r.optInt("version_code",0);
-                        if(code<=BuildConfig.VERSION_CODE)continue;
-                        if(bucket>=r.optInt("rollout_percent",100)&&BuildConfig.VERSION_CODE>=r.optInt("min_supported_version_code",1))continue;
-                        candidate=r;break;
-                    }
-                    if(candidate!=null)break;
+                ArrayList<ReleasePolicy.Candidate<JSONObject>> candidates=new ArrayList<>();
+                for(int i=0;i<rows.length();i++){
+                    JSONObject r=rows.optJSONObject(i);if(r==null)continue;
+                    candidates.add(new ReleasePolicy.Candidate<>(r,r.optString("channel","stable"),r.optInt("version_code",0),r.optInt("min_supported_version_code",1),r.optInt("rollout_percent",100)));
                 }
+                JSONObject candidate=ReleasePolicy.choose(candidates,"beta".equals(channel),BuildConfig.VERSION_CODE,ReleasePolicy.bucket(installId));
                 if(candidate==null){if(manual)runOnUiThread(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
                 JSONObject selected=candidate;
                 recordTelemetry("update_available",BuildConfig.VERSION_CODE,selected.optInt("version_code"),null);
                 runOnUiThread(()->showUpdateDialog(selected));
             }catch(Exception e){if(manual)runOnUiThread(()->toast("بررسی بروزرسانی انجام نشد. اتصال اینترنت را بررسی کنید."));}
-        }).start();
+        });
     }
     private boolean isWifiConnected() {
         try{
@@ -1818,11 +1813,11 @@ public class MainActivity extends Activity {
         String objectPath=release.optString("apk_object_path","");
         if(objectPath.isEmpty()){toast("مسیر فایل بروزرسانی معتبر نیست.");updateDialogShown=false;return;}
         final String expectedHash=release.optString("apk_sha256","").toLowerCase(Locale.ROOT);
-        if(!expectedHash.matches("[0-9a-f]{64}")){toast("هش معتبر نسخه موجود نیست.");updateDialogShown=false;return;}
+        if(!ReleasePolicy.validSha256(expectedHash)){toast("هش معتبر نسخه موجود نیست.");updateDialogShown=false;return;}
         if(!DOWNLOAD_ACTIVE.compareAndSet(false,true)){toast("دانلود دیگری در حال اجرا است.");updateDialogShown=false;return;}
         recordTelemetry("download_started",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
         ProgressDialog progress=new ProgressDialog(this);progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMessage("در حال دریافت بروزرسانی...");progress.setMax(100);progress.setCancelable(false);progress.show();
-        new Thread(()->{
+        downloadWorker.execute(()->{
             File target=null;Exception failure=null;
             try{
                 StringBuilder encoded=new StringBuilder();for(String part:objectPath.split("/")){if(encoded.length()>0)encoded.append("/");encoded.append(Uri.encode(part));}
@@ -1907,7 +1902,7 @@ public class MainActivity extends Activity {
                     showInstallPermissionGuide();
                 }else{pendingUpdateFile=null;installApk(downloaded);}
             });
-        }).start();
+        });
     }
     private void verifyApk(File file,int expectedVersion) throws Exception {
         int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
@@ -1925,9 +1920,7 @@ public class MainActivity extends Activity {
         return info.signatures==null?new Signature[0]:info.signatures;
     }
     private String fileSha256(File file) throws Exception {
-        MessageDigest md=MessageDigest.getInstance("SHA-256");
-        try(InputStream in=new java.io.FileInputStream(file)){byte[] b=new byte[16384];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}
-        StringBuilder s=new StringBuilder();for(byte b:md.digest())s.append(String.format(Locale.US,"%02x",b));return s.toString();
+        return FileIntegrity.sha256(file);
     }
     private boolean canInstallPackages(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
     private void showInstallPermissionGuide() {
@@ -1972,7 +1965,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){installingUpdate=false;updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
     }
     private void recordTelemetry(String event,int from,int to,String diagnostic) {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONObject o=new JSONObject();o.put("installation_id",installId);o.put("app_version_code",BuildConfig.VERSION_CODE);
                 o.put("app_version_name",BuildConfig.VERSION_NAME);o.put("android_sdk",Build.VERSION.SDK_INT);
@@ -1981,21 +1974,10 @@ public class MainActivity extends Activity {
                 if(diagnostic!=null){JSONObject d=new JSONObject();d.put("error_code",diagnostic);d.put("message","خطای عمومی بروزرسانی");o.put("diagnostic",d);}
                 postJson(TELEMETRY_FUNCTION,o);
             }catch(Exception ignored){}
-        }).start();
+        });
     }
     private JSONArray requestJsonArray(String address) throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
-        c.setRequestMethod("GET");c.setConnectTimeout(12000);c.setReadTimeout(18000);
-        c.setRequestProperty("apikey",SUPABASE_KEY);c.setRequestProperty("Accept","application/json");
-        int status=c.getResponseCode();InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
-        byte[] bytes=readAll(in);c.disconnect();
-        if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
-        return new JSONArray(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
-    }
-    private byte[] readAll(InputStream input) throws Exception {
-        try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return out.toByteArray();
-        }
+        return api.getArray(address);
     }
     private String randomHex(int bytes) {
         byte[] b=new byte[bytes];new SecureRandom().nextBytes(b);StringBuilder s=new StringBuilder();
