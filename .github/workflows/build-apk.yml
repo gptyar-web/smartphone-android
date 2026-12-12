@@ -1,10 +1,11 @@
 name: Build Android APK
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+
+concurrency:
+  group: telefon-hooshmand-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -12,6 +13,7 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     name: Build Telefon Hooshmand v2.1.8
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -63,8 +65,8 @@ jobs:
           test -s app/src/main/assets/fonts/Vazirmatn-Regular.ttf
           test -s app/src/main/assets/fonts/Vazirmatn-Bold.ttf
 
-      - name: Build debug APK
-        run: gradle --no-daemon --stacktrace clean assembleDebug
+      - name: Build and verify debug APK
+        run: gradle --no-daemon --stacktrace clean lintDebug testDebugUnitTest assembleDebug
 
       - name: Prepare stable release signing key
         env:
