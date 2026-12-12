@@ -1170,7 +1170,9 @@ public class MainActivity extends Activity {
         addText(c, "برای انتخاب سیم‌کارت، برنامه تماس پیش‌فرض دستگاه باز می‌شود و انتخاب‌گر سیم‌کارت آن دستگاه را مدیریت می‌کند.", 11, muted(), false);
         setContentView(root);
     }
-    private void addSwitch(LinearLayout box, String title, String subtitle, String key, boolean def, java.util.function.Consumer<Boolean> changed) {
+    private interface BooleanChangeListener { void accept(boolean checked); }
+
+    private void addSwitch(LinearLayout box, String title, String subtitle, String key, boolean def, BooleanChangeListener changed) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
