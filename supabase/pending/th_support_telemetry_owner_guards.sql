@@ -149,4 +149,15 @@ end; $$;
 revoke all on function public.th_support_message_page(uuid,text,uuid,integer,integer) from public,anon,authenticated;
 grant execute on function public.th_support_message_page(uuid,text,uuid,integer,integer) to service_role;
 
+
+-- Only the server can resolve an administrator email. Other projects' users are excluded.
+create function public.th_admin_user_for_email(p_email text)
+returns uuid language sql stable set search_path='' as $$
+  select a.user_id from public.th_admins a join auth.users u on u.id=a.user_id
+  where lower(u.email)=lower(p_email) and u.email_confirmed_at is not null
+  limit 1
+$$;
+revoke all on function public.th_admin_user_for_email(text) from public,anon,authenticated;
+grant execute on function public.th_admin_user_for_email(text) to service_role;
+
 commit;
