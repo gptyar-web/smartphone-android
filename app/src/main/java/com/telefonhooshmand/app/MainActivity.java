@@ -165,8 +165,8 @@ public class MainActivity extends Activity {
             Handler changesHandler = new Handler(Looper.getMainLooper());
             changesHandler.postDelayed(new Runnable() {
                 @Override public void run() {
-                    if (isFinishing()) return;
-                    if (updateDialogShown) { changesHandler.postDelayed(this, 1500); return; }
+                    if (isFinishing() || isDestroyed()) return;
+                    if ((isLockEnabled()&&!lockAuthenticated) || updateDialogShown) { changesHandler.postDelayed(this, 1500); return; }
                     showWhatsNewDialog(lastSeenVersionCode);
                 }
             }, 1200);
@@ -1484,15 +1484,23 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private static final String[] BACKUP_BOOLEANS = {"light_theme","vibration","key_sound","wifi_only","auto_updates","beta_channel","announcements_enabled"};
+    private static final String[] BACKUP_INTS = {"key_size","digit_style","background_style"};
+    private static final int MAX_BACKUP_BYTES = 512 * 1024;
+
     private void createBackup() {
+        new AlertDialog.Builder(this).setTitle("پشتیبان‌گیری")
+            .setMessage("فایل پشتیبان می‌تواند شامل مخاطبین منتخب و تاریخچه شماره‌گیری باشد. آن را فقط در محل امن ذخیره کنید.")
+            .setPositiveButton("ادامه",(d,w)->writeBackup()).setNegativeButton("لغو",null).show();
+    }
+
+    private void writeBackup() {
         try{
             JSONObject backup=new JSONObject();
-            for(String key:prefs.getAll().keySet()){
-                Object value=prefs.getAll().get(key);
-                if(value instanceof String||value instanceof Boolean||value instanceof Integer||value instanceof Long)backup.put(key,value);
-            }
-            backup.remove("install_id");
-            backup.remove("support_token");
+            backup.put("schema_version",1);
+            for(String key:BACKUP_BOOLEANS) if(prefs.contains(key)) backup.put(key,prefs.getBoolean(key,false));
+            for(String key:BACKUP_INTS) if(prefs.contains(key)) backup.put(key,prefs.getInt(key,0));
+            for(String key:new String[]{"history","favorites"}) if(prefs.contains(key)) backup.put(key,prefs.getString(key,"[]"));
             File dir=new File(getExternalFilesDir(null),"backups");if(!dir.exists())dir.mkdirs();
             File file=new File(dir,"telefon-hooshmand-settings.json");
             try(FileOutputStream out=new FileOutputStream(file)){out.write(backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -1507,16 +1515,44 @@ public class MainActivity extends Activity {
     }
     private void restoreBackup(Uri uri) {
         try(InputStream in=getContentResolver().openInputStream(uri)){
-            JSONObject b=new JSONObject(new String(readAll(in),java.nio.charset.StandardCharsets.UTF_8));
-            Iterator<String> keys=b.keys();SharedPreferences.Editor ed=prefs.edit();
-            while(keys.hasNext()){
-                String k=keys.next();Object v=b.get(k);
-                if("install_id".equals(k)||"support_token".equals(k))continue;
-                if(v instanceof String)ed.putString(k,(String)v);
-                else if(v instanceof Boolean)ed.putBoolean(k,(Boolean)v);
-                else if(v instanceof Integer)ed.putInt(k,(Integer)v);
-                else if(v instanceof Long)ed.putLong(k,(Long)v);
+            if(in==null)throw new IllegalArgumentException("empty backup");
+            ByteArrayOutputStream data=new ByteArrayOutputStream();
+            byte[] buf=new byte[8192];int count;
+            while((count=in.read(buf))!=-1){
+                if(data.size()+count>MAX_BACKUP_BYTES)throw new IllegalArgumentException("backup too large");
+                data.write(buf,0,count);
             }
+            JSONObject b=new JSONObject(new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+            if(b.has("schema_version") && (!(b.get("schema_version") instanceof Integer) || b.getInt("schema_version")!=1))
+                throw new IllegalArgumentException("unsupported backup schema");
+            SharedPreferences.Editor ed=prefs.edit();
+            for(String k:BACKUP_BOOLEANS) if(b.has(k)){
+                Object v=b.get(k); if(!(v instanceof Boolean))throw new IllegalArgumentException(k);
+                ed.putBoolean(k,(Boolean)v);
+            }
+            for(String k:BACKUP_INTS) if(b.has(k)){
+                Object v=b.get(k);if(!(v instanceof Integer))throw new IllegalArgumentException(k);
+                int n=(Integer)v;
+                if("key_size".equals(k)?(n<58||n>82):(n<0||n>2))throw new IllegalArgumentException(k);
+                ed.putInt(k,n);
+            }
+            for(String k:new String[]{"history","favorites"}) if(b.has(k)){
+                Object v=b.get(k);if(!(v instanceof String))throw new IllegalArgumentException(k);
+                JSONArray rows=new JSONArray((String)v);
+                if(rows.length()>1000)throw new IllegalArgumentException(k);
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.getJSONObject(i);
+                    if("history".equals(k)){
+                        if(!(row.opt("value") instanceof String)||!(row.opt("action") instanceof String)
+                            ||!(row.opt("at") instanceof Number)||row.optString("value").length()>256
+                            ||row.optString("action").length()>256)throw new IllegalArgumentException(k);
+                    }else if(!(row.opt("name") instanceof String)||!(row.opt("number") instanceof String)
+                            ||row.optString("name").length()>512||row.optString("number").length()>256)
+                        throw new IllegalArgumentException(k);
+                }
+                ed.putString(k,rows.toString());
+            }
+            // Unrecognized keys and legacy credentials/security settings are never restored.
             ed.apply();toast("تنظیمات بازیابی شد.");showSettingsScreen();
         }catch(Exception e){toast("فایل پشتیبان معتبر نیست.");}
     }
@@ -1586,12 +1622,19 @@ public class MainActivity extends Activity {
                     if(!"all".equals(channel)&&!("beta".equals(channel)&&prefs.getBoolean("beta_channel",false))&&!("stable".equals(channel)&&!prefs.getBoolean("beta_channel",false)))continue;
                     if(BuildConfig.VERSION_CODE<o.optInt("min_version_code",1))continue;
                     int max=o.optInt("max_version_code",0);if(max>0&&BuildConfig.VERSION_CODE>max)continue;
-                    String id=o.optString("id");if(seen.contains(id))continue;
-                    prefs.edit().putString("seen_announcements",seen+"|"+id).apply();
+                    String id=o.optString("id");if(id.isEmpty()||java.util.Arrays.asList(seen.split("\\|")).contains(id))continue;
                     String title=o.optString("title"),body=o.optString("body");
                     runOnUiThread(()->{
-                        postAnnouncementNotification(title,body);
+                        if(isFinishing()||isDestroyed()||!prefs.getBoolean("announcements_enabled",true)||(isLockEnabled()&&!lockAuthenticated))return;
+                        String currentSeen=prefs.getString("seen_announcements","");
+                        java.util.LinkedHashSet<String> ids=new java.util.LinkedHashSet<>(java.util.Arrays.asList(currentSeen.split("\\|")));
+                        ids.remove("");
+                        if(ids.contains(id))return;
                         new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("متوجه شدم",null).show();
+                        postAnnouncementNotification(title,body);
+                        ids.add(id);
+                        while(ids.size()>500)ids.remove(ids.iterator().next());
+                        prefs.edit().putString("seen_announcements",android.text.TextUtils.join("|",ids)).apply();
                     });
                     break;
                 }
@@ -1659,7 +1702,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){return false;}
     }
     private void showUpdateDialog(JSONObject release) {
-        if(isFinishing()||updateDialogShown)return;
+        if(isFinishing()||isDestroyed()||updateDialogShown||(isLockEnabled()&&!lockAuthenticated))return;
         updateDialogShown=true;
         String version=release.optString("version_name","نسخه جدید");
         String notes=release.optString("release_notes","");
