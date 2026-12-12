@@ -105,6 +105,8 @@ public class MainActivity extends Activity {
     private boolean lockPromptShown;
     private boolean lockAuthenticated;
     private boolean installingUpdate;
+    private static final long MAX_APK_BYTES = 150L * 1024 * 1024;
+    private static final java.util.concurrent.atomic.AtomicBoolean DOWNLOAD_ACTIVE = new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final int REQUEST_DEVICE_LOCK = 4104;
     private static final int REQUEST_APK_INSTALL = 4107;
     private String currentPage = "dialer";
@@ -243,6 +245,8 @@ public class MainActivity extends Activity {
             lockAuthenticated = resultCode == RESULT_OK;
             updateLockVisibility();
             if (!lockAuthenticated) { finish(); return; }
+            loadAnnouncements();
+            if(prefs.getBoolean("auto_updates",true))checkForUpdates(false);
         }
         if (requestCode == REQUEST_APK_INSTALL) {
             installingUpdate = false;
@@ -1677,13 +1681,16 @@ public class MainActivity extends Activity {
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_releases?select=version_name,version_code,release_notes,update_policy,apk_object_path,min_supported_version_code,rollout_percent,channel,apk_sha256&is_published=eq.true&order=version_code.desc&limit=30");
                 JSONObject candidate=null;
                 int bucket=((installId.hashCode() % 100) + 100) % 100;
-                for(int i=0;i<rows.length();i++){
-                    JSONObject r=rows.optJSONObject(i);if(r==null)continue;
-                    if(!channel.equals(r.optString("channel","stable")))continue;
-                    int code=r.optInt("version_code",0);
-                    if(code<=BuildConfig.VERSION_CODE)continue;
-                    if(bucket>=r.optInt("rollout_percent",100)&&BuildConfig.VERSION_CODE>=r.optInt("min_supported_version_code",1))continue;
-                    candidate=r;break;
+                for(String desired : "beta".equals(channel) ? new String[]{"beta","stable"} : new String[]{"stable"}){
+                    for(int i=0;i<rows.length();i++){
+                        JSONObject r=rows.optJSONObject(i);if(r==null)continue;
+                        if(!desired.equals(r.optString("channel","stable")))continue;
+                        int code=r.optInt("version_code",0);
+                        if(code<=BuildConfig.VERSION_CODE)continue;
+                        if(bucket>=r.optInt("rollout_percent",100)&&BuildConfig.VERSION_CODE>=r.optInt("min_supported_version_code",1))continue;
+                        candidate=r;break;
+                    }
+                    if(candidate!=null)break;
                 }
                 if(candidate==null){if(manual)runOnUiThread(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
                 JSONObject selected=candidate;
@@ -1720,6 +1727,9 @@ public class MainActivity extends Activity {
         if(prefs.getBoolean("wifi_only",false)&&!isWifiConnected()){toast("دانلود فقط از طریق Wi-Fi فعال است.");updateDialogShown=false;return;}
         String objectPath=release.optString("apk_object_path","");
         if(objectPath.isEmpty()){toast("مسیر فایل بروزرسانی معتبر نیست.");updateDialogShown=false;return;}
+        final String expectedHash=release.optString("apk_sha256","").toLowerCase(Locale.ROOT);
+        if(!expectedHash.matches("[0-9a-f]{64}")){toast("هش معتبر نسخه موجود نیست.");updateDialogShown=false;return;}
+        if(!DOWNLOAD_ACTIVE.compareAndSet(false,true)){toast("دانلود دیگری در حال اجرا است.");updateDialogShown=false;return;}
         recordTelemetry("download_started",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
         ProgressDialog progress=new ProgressDialog(this);progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMessage("در حال دریافت بروزرسانی...");progress.setMax(100);progress.setCancelable(false);progress.show();
         new Thread(()->{
@@ -1727,35 +1737,78 @@ public class MainActivity extends Activity {
             try{
                 StringBuilder encoded=new StringBuilder();for(String part:objectPath.split("/")){if(encoded.length()>0)encoded.append("/");encoded.append(Uri.encode(part));}
                 URL url=new URL(SUPABASE_URL+"/storage/v1/object/public/"+APK_BUCKET+"/"+encoded);
-                HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(20000);c.setReadTimeout(90000);
                 File dir=new File(getExternalFilesDir(null),"updates");if(!dir.exists()&&!dir.mkdirs())throw new IllegalStateException("ساخت پوشه بروزرسانی ناموفق بود.");
                 File part=new File(dir,"telefon-hooshmand-update.apk.part");
-                String previousPath=prefs.getString("update_part_path","");
-                if(!objectPath.equals(previousPath)){if(part.exists())part.delete();prefs.edit().putString("update_part_path",objectPath).apply();}
+                String identity=objectPath+"|"+expectedHash;
+                if(!identity.equals(prefs.getString("update_part_path",""))){
+                    if(part.exists()&&!part.delete())throw new IllegalStateException("پاکسازی فایل قبلی ممکن نیست.");
+                    prefs.edit().putString("update_part_path",identity).apply();
+                }
                 long existing=part.exists()?part.length():0;
-                if(existing>0)c.setRequestProperty("Range","bytes="+existing+"-");
-                int status=c.getResponseCode();boolean append=status==206;
-                if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
-                if(!append)existing=0;
-                long total=Long.parseLong(c.getHeaderField("Content-Length") == null ? "-1" : c.getHeaderField("Content-Length"));
-                if (total >= 0) total += existing;
-                try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,append)){
-                    byte[] buf=new byte[16384];int n;long done=existing;
-                    while((n=in.read(buf))!=-1){out.write(buf,0,n);done+=n;
-                        if(total>0){int pct=(int)(done*100/total);runOnUiThread(()->progress.setProgress(pct));}
-                    }out.flush();
-                }finally{c.disconnect();}
+                if(existing>MAX_APK_BYTES){if(!part.delete())throw new IllegalStateException("فایل ناقص نامعتبر");existing=0;}
+                boolean complete=existing>=1024&&expectedHash.equals(fileSha256(part));
+                if(!complete){
+                    HttpURLConnection c=null;
+                    try{
+                        boolean wifiOnly=prefs.getBoolean("wifi_only",false);
+                        if(wifiOnly){
+                            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+                            Network network=cm==null?null:cm.getActiveNetwork();
+                            NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+                            if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))throw new IllegalStateException("اتصال Wi-Fi قطع است.");
+                            c=(HttpURLConnection)network.openConnection(url);
+                        }else c=(HttpURLConnection)url.openConnection();
+                        c.setConnectTimeout(20000);c.setReadTimeout(30000);
+                        c.setInstanceFollowRedirects(false);
+                        c.setRequestProperty("Accept-Encoding","identity");
+                        if(existing>0)c.setRequestProperty("Range","bytes="+existing+"-");
+                        int status=c.getResponseCode();
+                        if(status==416){part.delete();throw new IllegalStateException("فایل ناقص پاک شد؛ دوباره تلاش کنید.");}
+                        if(status!=200&&status!=206)throw new IllegalStateException("HTTP "+status);
+                        boolean append=status==206;
+                        long total=-1;
+                        if(append){
+                            String header=c.getHeaderField("Content-Range");
+                            java.util.regex.Matcher m=java.util.regex.Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matcher(header==null?"":header);
+                            if(!m.matches()||Long.parseLong(m.group(1))!=existing||Long.parseLong(m.group(2))!=Long.parseLong(m.group(3))-1){
+                                part.delete();throw new IllegalStateException("پاسخ ادامه دانلود نامعتبر است؛ دوباره تلاش کنید.");
+                            }
+                            total=Long.parseLong(m.group(3));
+                        }else{
+                            existing=0;
+                            String header=c.getHeaderField("Content-Length");
+                            if(header!=null)total=Long.parseLong(header);
+                        }
+                        if(total>MAX_APK_BYTES||total==0||dir.getUsableSpace()<((total<0?MAX_APK_BYTES:total)-existing))
+                            throw new IllegalStateException("اندازه فایل یا فضای حافظه مناسب نیست.");
+                        try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,append)){
+                            byte[] buf=new byte[16384];int n;long done=existing;
+                            while((n=in.read(buf))!=-1){
+                                if(isDestroyed()||isFinishing())throw new IllegalStateException("دانلود متوقف شد.");
+                                if(prefs.getBoolean("wifi_only",false)&&(!wifiOnly||!isWifiConnected()))throw new IllegalStateException("اتصال Wi-Fi تغییر کرد.");
+                                if(done+n>MAX_APK_BYTES||(total>=0&&done+n>total))throw new IllegalStateException("اندازه فایل نامعتبر است.");
+                                out.write(buf,0,n);done+=n;
+                                if(total>0){int pct=(int)(done*100/total);runOnUiThread(()->{if(!isDestroyed())progress.setProgress(pct);});}
+                            }
+                            out.flush();
+                            if(total>=0&&done!=total)throw new IllegalStateException("دانلود ناقص است.");
+                        }
+                    }finally{if(c!=null)c.disconnect();}
+                }
+                if(part.length()<1024||!expectedHash.equals(fileSha256(part))){
+                    part.delete();throw new IllegalStateException("صحت فایل بروزرسانی تأیید نشد.");
+                }
+                verifyApk(part,release.optInt("version_code",0));
                 target=new File(dir,"telefon-hooshmand-update.apk");
-                if(target.exists())target.delete();
-                prefs.edit().remove("update_part_path").apply();
+                if(target.exists()&&!target.delete())throw new IllegalStateException("پاکسازی فایل قبلی ممکن نیست.");
                 if(!part.renameTo(target))throw new IllegalStateException("ذخیره فایل بروزرسانی ناموفق بود.");
-                if(target.length()<1024)throw new IllegalStateException("فایل دریافتی ناقص است.");
-                String expected=release.optString("apk_sha256","");
-                if(!expected.isEmpty()&&!expected.equalsIgnoreCase(fileSha256(target)))throw new IllegalStateException("صحت فایل بروزرسانی تأیید نشد.");
+                prefs.edit().remove("update_part_path").apply();
                 verifyApk(target,release.optInt("version_code",0));
-            }catch(Exception e){failure=e;}
+            }catch(Exception e){failure=e;if(target!=null)target.delete();}
+            finally{DOWNLOAD_ACTIVE.set(false);}
             File downloaded=target;Exception error=failure;
             runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;
                 if(progress.isShowing())progress.dismiss();
                 if(error!=null||downloaded==null){updateDialogShown=false;recordTelemetry("update_failed",BuildConfig.VERSION_CODE,release.optInt("version_code"),error==null?null:error.getClass().getSimpleName());toast("دریافت یا بررسی فایل بروزرسانی ناموفق بود: "+(error==null?"خطای نامشخص":error.getMessage()));return;}
                 recordTelemetry("download_completed",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
@@ -1771,10 +1824,10 @@ public class MainActivity extends Activity {
         PackageInfo archive=getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(),flags);
         if(archive==null||!getPackageName().equals(archive.packageName))throw new IllegalStateException("فایل متعلق به برنامه تلفن هوشمند نیست.");
         long version=Build.VERSION.SDK_INT>=28?archive.getLongVersionCode():archive.versionCode;
-        if(expectedVersion>0&&version!=expectedVersion)throw new IllegalStateException("شماره نسخه فایل با اطلاعات سامانه مطابقت ندارد.");
+        if(expectedVersion<=BuildConfig.VERSION_CODE||version!=expectedVersion)throw new IllegalStateException("شماره نسخه فایل با اطلاعات سامانه مطابقت ندارد یا قدیمی است.");
         PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),flags);
         Signature[] a=signatures(archive),b=signatures(installed);
-        if(a.length==0||b.length==0||!java.util.Arrays.equals(a[0].toByteArray(),b[0].toByteArray()))
+        if(a.length==0||b.length==0||!new java.util.HashSet<>(java.util.Arrays.asList(a)).equals(new java.util.HashSet<>(java.util.Arrays.asList(b))))
             throw new IllegalStateException("امضای APK با نسخه نصب‌شده یکسان نیست.");
     }
     private Signature[] signatures(PackageInfo info) {
