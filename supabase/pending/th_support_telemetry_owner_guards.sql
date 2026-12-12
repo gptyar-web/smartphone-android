@@ -102,4 +102,51 @@ create index if not exists th_audit_created_at_idx on public.th_app_audit_logs(c
 create index if not exists th_announcements_published_idx on public.th_app_announcements(published_at);
 create index if not exists th_support_install_created_idx on public.th_support_tickets(installation_id,created_at);
 create index if not exists th_support_messages_ticket_time_idx on public.th_support_messages(ticket_id,created_at,id);
+
+create function public.th_support_list_page(p_installation_id uuid,p_access_hash text,p_offset integer,p_limit integer,p_include_messages boolean)
+returns jsonb language sql stable set search_path='' as $
+  with page as (
+    select id,subject,status,created_at,updated_at,last_message_at
+    from public.th_support_tickets
+    where installation_id=p_installation_id and access_token_hash=p_access_hash
+    order by last_message_at desc,id
+    limit least(greatest(coalesce(p_limit,25),1),50)+1
+    offset greatest(coalesce(p_offset,0),0)
+  ), bounded as (
+    select * from page limit least(greatest(coalesce(p_limit,25),1),50)
+  )
+  select jsonb_build_object('success',true,'has_more',
+    (select count(*) from page)>least(greatest(coalesce(p_limit,25),1),50),
+    'tickets',coalesce(jsonb_agg(to_jsonb(t)||jsonb_build_object('messages',
+      case when p_include_messages then coalesce((
+        select jsonb_agg(to_jsonb(m) order by m.created_at,m.id)
+        from (select id,ticket_id,sender_role,message,created_at
+          from public.th_support_messages where ticket_id=t.id
+          order by created_at desc,id desc limit 100) m
+      ),'[]'::jsonb) else '[]'::jsonb end)
+      order by t.last_message_at desc,t.id),'[]'::jsonb))
+  from bounded t;
+$;
+revoke all on function public.th_support_list_page(uuid,text,integer,integer,boolean) from public,anon,authenticated;
+grant execute on function public.th_support_list_page(uuid,text,integer,integer,boolean) to service_role;
+create function public.th_support_message_page(p_installation_id uuid,p_access_hash text,p_ticket_id uuid,p_offset integer,p_limit integer)
+returns jsonb language plpgsql stable set search_path='' as $
+declare t public.th_support_tickets%rowtype; items jsonb; more boolean; n integer;
+begin
+  select * into t from public.th_support_tickets
+    where id=p_ticket_id and installation_id=p_installation_id and access_token_hash=p_access_hash;
+  if not found then return jsonb_build_object('error','ticket_not_found'); end if;
+  n:=least(greatest(coalesce(p_limit,50),1),100);
+  with page as (
+    select id,ticket_id,sender_role,message,created_at from public.th_support_messages
+    where ticket_id=t.id order by created_at desc,id desc limit n+1 offset greatest(coalesce(p_offset,0),0)
+  ), bounded as (select * from page limit n)
+  select coalesce(jsonb_agg(to_jsonb(b) order by b.created_at,b.id),'[]'::jsonb),
+    (select count(*) from page)>n into items,more from bounded b;
+  return jsonb_build_object('success',true,'ticket',to_jsonb(t)-'access_token_hash'-'installation_id'
+     ||jsonb_build_object('messages',items,'has_more',more));
+end; $;
+revoke all on function public.th_support_message_page(uuid,text,uuid,integer,integer) from public,anon,authenticated;
+grant execute on function public.th_support_message_page(uuid,text,uuid,integer,integer) to service_role;
+
 commit;
