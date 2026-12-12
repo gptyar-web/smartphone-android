@@ -185,7 +185,6 @@ public final class VoiceRoomClient {
         connection.setReadTimeout(15000);
         connection.setDoOutput(true);
         connection.setRequestProperty("apikey", SUPABASE_KEY);
-        connection.setRequestProperty("Authorization", "Bearer " + SUPABASE_KEY);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         connection.setRequestProperty("Accept", "application/json");
         try (OutputStream output = connection.getOutputStream()) {
