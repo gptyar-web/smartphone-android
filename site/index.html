@@ -1001,7 +1001,7 @@
         const el=$(id);if(el)el.replaceChildren();
       }
       for(const id of ["password","username","bootstrapCode","mfaLoginCode","supportReply"]){const el=$(id);if(el)el.value="";}
-      setVisible("credentials",false);setVisible("mfaLoginBox",false);
+      setVisible("credentials",false);setVisible("mfaLoginBox",false);setVisible("bootstrapBox",true);
       $("loginForm").classList.remove("hidden");
       setVisible("appShell",false);setVisible("loginView",true);
       setConnection(false);
@@ -1506,15 +1506,20 @@
       e.preventDefault();
       const email=$("recoveryEmail").value.trim();
       if(email.toLowerCase().endsWith(".invalid"))return notice("recoveryMsg","بازیابی به ایمیل واقعی تأییدشده نیاز دارد.","error");
-      const redirectTo=location.origin+location.pathname;
-      const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo});
-      if(error)notice("recoveryMsg","ارسال پیوند انجام نشد. بعداً دوباره تلاش کنید.","error");
-      else notice("recoveryMsg","در صورت وجود حساب، پیوند بازیابی به ایمیل ارسال می‌شود.","success");
+      try{
+        const response=await fetch(ADMIN_USERS_URL,{method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY},body:JSON.stringify({action:"request_password_recovery",email})});
+        if(!response.ok)throw new Error("recovery_request_failed");
+        notice("recoveryMsg","در صورت وجود حساب مدیر، پیوند بازیابی به ایمیل ارسال می‌شود.","success");
+      }catch(_){notice("recoveryMsg","ارسال پیوند انجام نشد. بعداً دوباره تلاش کنید.","error");}
     });
     $("recoveryPasswordForm").addEventListener("submit",async e=>{
       e.preventDefault();if(!recoveryMode)return;
       const password=$("recoveryPassword").value;
       if(password.length<14||password.length>128)return notice("recoveryPasswordMsg","رمز باید بین ۱۴ و ۱۲۸ نویسه باشد.","error");
+      const {data:account,error:accountError}=await db.auth.getUser();
+      if(accountError||!account.user)return notice("recoveryPasswordMsg","نشست بازیابی معتبر نیست.","error");
+      const {data:profile,error:profileError}=await db.from("th_admins").select("user_id").eq("user_id",account.user.id).maybeSingle();
+      if(profileError||!profile)return notice("recoveryPasswordMsg","این حساب مدیر تلفن هوشمند نیست.","error");
       const {error}=await db.auth.updateUser({password});
       $("recoveryPassword").value="";
       if(error)return notice("recoveryPasswordMsg","تغییر رمز انجام نشد.","error");
