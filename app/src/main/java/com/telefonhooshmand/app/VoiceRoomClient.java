@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class VoiceRoomClient {
     private static final String SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
-    private static final String SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRqf6FWiIWQ_IdYj84nW";
+    private static final String SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
     private static final String FUNCTION_URL = SUPABASE_URL + "/functions/v1/th-voice-room";
     private static final String REALTIME_URL = "wss://efibfevyiepkwpnobaro.supabase.co/realtime/v1/websocket";
     private static boolean factoryInitialized;
