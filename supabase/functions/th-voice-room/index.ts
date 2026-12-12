@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "https://efibfevyiepkwpnobaro.supabase.co";
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const PUBLISHABLE_KEYS = (() => {
   try {
@@ -113,12 +113,28 @@ function isUuid(value: string): boolean {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-  if (!SERVICE_ROLE_KEY) return json({ error: "server_configuration_error" }, 500);
+  if (!SERVICE_ROLE_KEY || !SUPABASE_URL) return json({ error: "server_configuration_error" }, 500);
   const suppliedClientKey = req.headers.get("apikey") ?? "";
   if (!APP_CLIENT_KEYS.has(suppliedClientKey)) return json({ error: "invalid_client_key" }, 401);
 
   try {
-    const body = await req.json();
+    const reader=req.body?.getReader();
+    if(!reader)return json({error:"invalid_body"},400);
+    const decoder=new TextDecoder("utf-8",{fatal:true});
+    let raw="",size=0;
+    try{
+      while(true){
+        const {done,value}=await reader.read();
+        if(done)break;
+        size+=value.byteLength;
+        if(size>8192){await reader.cancel();return json({error:"body_too_large"},413);}
+        raw+=decoder.decode(value,{stream:true});
+      }
+      raw+=decoder.decode();
+    }finally{reader.releaseLock();}
+    let body;
+    try{body=JSON.parse(raw);}catch{return json({error:"invalid_body"},400);}
+    if(!body||typeof body!=="object"||Array.isArray(body))return json({error:"invalid_body"},400);
     const action = String(body?.action ?? "");
     if (!["create", "join", "ice", "heartbeat", "leave"].includes(action)) {
       return json({ error: "invalid_action" }, 400);
@@ -129,6 +145,12 @@ Deno.serve(async (req: Request) => {
     const ipHash = await sha256(ip + ":" + SERVICE_ROLE_KEY);
 
     if (action === "create" || action === "join") {
+      const settings=await dbRequest("th_app_settings?id=eq.1&select=maintenance_mode,feature_flags");
+      if(!settings.ok||!Array.isArray(settings.data)||settings.data.length!==1)
+        return json({error:"settings_unavailable"},503);
+      const config=settings.data[0] as {maintenance_mode?:boolean;feature_flags?:Record<string,unknown>};
+      if(config.maintenance_mode===true||config.feature_flags?.voice_enabled===false)
+        return json({error:"voice_unavailable"},503);
       const allowed = await takeRateLimit(ipHash, action, action === "create" ? 3 : 8, 60);
       if (!allowed) return json({ error: "too_many_attempts", message: "تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید." }, 429);
     }
@@ -160,7 +182,7 @@ Deno.serve(async (req: Request) => {
           });
         }
         if (inserted.status !== 409) {
-          console.error("voice room create failed", inserted.status, inserted.data);
+          console.error("voice room create failed", inserted.status);
           return json({ error: "room_create_failed" }, 500);
         }
       }
@@ -250,8 +272,9 @@ Deno.serve(async (req: Request) => {
 
     if (action === "heartbeat") {
       const expiresAt = new Date(Date.now() + ACTIVE_TTL_MS).toISOString();
-      const updated = await dbRequest("th_voice_rooms?id=eq." + roomId + "&closed_at=is.null", "PATCH", { expires_at: expiresAt });
+      const updated = await dbRequest("th_voice_rooms?id=eq." + roomId + "&closed_at=is.null&expires_at=gt." + encodeURIComponent(new Date().toISOString()), "PATCH", { expires_at: expiresAt }, "return=representation");
       if (!updated.ok) throw new Error("room_heartbeat_failed");
+      if(!Array.isArray(updated.data)||updated.data.length!==1)return json({error:"room_expired"},410);
       return json({ success: true, expires_at: expiresAt });
     }
 
