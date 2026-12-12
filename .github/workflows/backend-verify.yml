@@ -41,6 +41,17 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/pending/th_ci_release_v2.sql
           psql -v ON_ERROR_STOP=1 -f supabase/pending/th_support_telemetry_owner_guards.sql
           psql -v ON_ERROR_STOP=1 -f supabase/tests/local_security_checks.sql
+      - name: Exercise local Edge Functions over HTTP
+        run: |
+          set -euo pipefail
+          set -a
+          source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY)=')
+          set +a
+          test "$API_URL" = "http://127.0.0.1:54321" || { echo "unexpected local API URL"; exit 1; }
+          supabase functions serve --no-verify-jwt > /tmp/th-edge.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          python3 supabase/tests/edge_http_checks.py
       - name: Stop isolated stack
         if: always()
         run: supabase stop --no-backup
