@@ -30,10 +30,31 @@ Deno.serve(async req=>{
  try{
   const auth=req.headers.get("authorization")??"";
   const token=auth.match(/^Bearer\s+(.+)$/i)?.[1]??"";
-  if(!token) return json({error:"unauthorized"},401);
+  const body=await boundedBody(req, 16384), action=String(body?.action??"");
   const url=Deno.env.get("SUPABASE_URL")??"", key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
   if(!url||!key) return json({error:"server_configuration_error"},500);
   const admin=createClient(url,key,{auth:{autoRefreshToken:false,persistSession:false}});
+  if(action==="login"){
+   const username=typeof body.username==="string"?body.username.trim():"";
+   const password=typeof body.password==="string"?body.password:"";
+   if(!/^[a-zA-Z0-9._-]{3,40}$/.test(username)||!password||password.length>128)return json({error:"invalid_credentials"},401);
+   const quotaKey=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(username.toLowerCase()+":"+key))),b=>b.toString(16).padStart(2,"0")).join("");
+   const {data:allowed,error:quotaError}=await admin.rpc("th_consume_request_quota",{p_scope:"admin_login",p_key:quotaKey,p_limit:10,p_seconds:300});
+   if(quotaError)throw quotaError;
+   if(!allowed)return json({error:"rate_limited"},429);
+   const {data:profile,error:profileError}=await admin.from("th_admins").select("user_id").eq("username",username).maybeSingle();
+   if(profileError||!profile)return json({error:"invalid_credentials"},401);
+   const {data:account,error:accountError}=await admin.auth.admin.getUserById(profile.user_id);
+   if(accountError||!account.user?.email)return json({error:"invalid_credentials"},401);
+   let publishable=Deno.env.get("SUPABASE_ANON_KEY")??"";
+   try{publishable=JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")??"{}").default||publishable;}catch{}
+   if(!publishable)return json({error:"server_configuration_error"},500);
+   const authClient=createClient(url,publishable,{auth:{autoRefreshToken:false,persistSession:false}});
+   const {data:login,error:loginError}=await authClient.auth.signInWithPassword({email:account.user.email,password});
+   if(loginError||!login.session||login.user?.id!==profile.user_id)return json({error:"invalid_credentials"},401);
+   return json({success:true,access_token:login.session.access_token,refresh_token:login.session.refresh_token});
+  }
+  if(!token) return json({error:"unauthorized"},401);
   const {data:userData,error:userError}=await admin.auth.getUser(token);
   if(userError||!userData.user) return json({error:"invalid_session"},401);
   let jwtPayload: Record<string, unknown> = {};
@@ -46,7 +67,7 @@ Deno.serve(async req=>{
   const {data:caller,error:callerError}=await admin.from("th_admins").select("role,mfa_required").eq("user_id",userData.user.id).maybeSingle();
   if(callerError||!caller||caller.role!=="owner") return json({error:"owner_required"},403);
   if(caller.mfa_required && aal!=="aal2") return json({error:"mfa_required"},403);
-  const body=await boundedBody(req, 16384), action=String(body?.action??"");
+  if(action!=="list" && aal!=="aal2") return json({error:"mfa_verification_required"},403);
   if(action==="list"){
    const {data:rows,error}=await admin.from("th_admins").select("user_id,username,role,mfa_required,created_at").order("created_at",{ascending:true});
    if(error) throw error;
@@ -89,6 +110,10 @@ Deno.serve(async req=>{
   if(action==="update_role"){
    const userId=String(body?.user_id??""), role=String(body?.role??"");
    if(!/^[0-9a-f-]{36}$/i.test(userId)||!["publisher","viewer","owner"].includes(role)) return json({error:"invalid_role"},400);
+   if(role==="owner"){
+    const {data:factors,error:factorError}=await admin.auth.admin.mfa.listFactors({userId});
+    if(factorError||!factors?.factors?.some(f=>f.status==="verified"))return json({error:"target_mfa_enrollment_required"},409);
+   }
    const {data:target,error:targetError}=await admin.from("th_admins").select("role,username").eq("user_id",userId).maybeSingle();
    if(targetError||!target) return json({error:"admin_not_found"},404);
    if(target.role==="owner"&&role!=="owner"){
