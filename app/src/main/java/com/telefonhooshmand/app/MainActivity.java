@@ -90,6 +90,8 @@ public class MainActivity extends Activity {
     private final StringBuilder enteredNumber = new StringBuilder();
     private final ArrayList<JSONObject> contacts = new ArrayList<>();
     private JSONArray shortcuts = new JSONArray();
+    private long commandRequestGeneration;
+    private static final String SHORTCUTS_URL = SUPABASE_URL + "/rest/v1/th_app_shortcuts?select=code,package_name,display_name,is_active&is_active=eq.true&order=sort_order.asc";
     private TextView numberDisplay, hintDisplay, creatorDisplay;
     private String creatorName = "";
     private String appDescription = "شماره‌گیر هوشمند با طراحی مشکی و قرمز";
@@ -179,6 +181,11 @@ public class MainActivity extends Activity {
             lockPromptShown = true;
             showDeviceLock();
         }
+    }
+
+    @Override protected void onPause() {
+        commandRequestGeneration++;
+        super.onPause();
     }
 
     @Override public void onBackPressed() {
@@ -447,6 +454,7 @@ public class MainActivity extends Activity {
         return root;
     }
     private void onKeyPressed(String key) {
+        commandRequestGeneration++;
         if ("⌫".equals(key)) {
             if (enteredNumber.length() > 0) enteredNumber.deleteCharAt(enteredNumber.length() - 1);
             refreshNumber();
@@ -483,6 +491,7 @@ public class MainActivity extends Activity {
     }
 
     private void executeEnteredCommand() {
+        final long request = ++commandRequestGeneration;
         String value = asciiDigits(enteredNumber.toString()).trim();
         if (value.isEmpty()) { toast("ابتدا کد فرمان را وارد کنید."); return; }
         // A bare emergency number always opens the system dialer. An explicit * prefix
@@ -496,20 +505,51 @@ public class MainActivity extends Activity {
             showVoiceRoomMenu();
             return;
         }
-        String packageName = findShortcut(value);
-        if (packageName != null) launchTarget(packageName, value);
-        else executeSystemCommand(value);
+        if (isBuiltInCommand(value)) { executeSystemCommand(value); return; }
+        if (!value.matches("[0-9*#]{1,12}")) { toast("کد فرمان نامعتبر است."); return; }
+
+        // Remote commands are authoritative only after a fresh server response.
+        // Never fall back to hardcoded package shortcuts if an administrator disables one.
+        final String code = value;
+        final String original = enteredNumber.toString();
+        new Thread(() -> {
+            try {
+                JSONArray rows = requestJsonArray(SHORTCUTS_URL);
+                runOnUiThread(() -> {
+                    if (!isCurrentCommand(request, original)) return;
+                    shortcuts = rows;
+                    String packageName = findShortcut(code);
+                    if (packageName == null) toast("کد فرمان فعال یا مجاز نیست.");
+                    else launchTarget(packageName, code);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (!isCurrentCommand(request, original)) return;
+                    shortcuts = new JSONArray();
+                    toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
+                });
+            }
+        }).start();
     }
+
+    private boolean isCurrentCommand(long request, String original) {
+        return request == commandRequestGeneration && !isFinishing() && !isDestroyed()
+                && "dialer".equals(currentPage) && original.equals(enteredNumber.toString());
+    }
+
+    private boolean isBuiltInCommand(String code) {
+        return "1395".equals(code) || (code.matches("1(?:0[0-9]|1[1-9]|2[0-7])"));
+    }
+
     private String findShortcut(String code) {
+        if (isBuiltInCommand(code)) return null;
         for (int i = 0; i < shortcuts.length(); i++) {
             JSONObject item = shortcuts.optJSONObject(i);
-            if (item != null && item.optBoolean("is_active", true) && code.equals(item.optString("code"))) {
+            if (item != null && item.optBoolean("is_active", false) && code.equals(item.optString("code"))) {
                 String pkg = item.optString("package_name", "");
                 if (isAllowedPackage(pkg)) return pkg;
             }
         }
-        if ("110".equals(code)) return "com.gptyar.application";
-        if ("86".equals(code)) return "com.activision.callofduty.shooter";
         return null;
     }
     private boolean isAllowedPackage(String pkg) {
@@ -611,21 +651,13 @@ public class MainActivity extends Activity {
         ArrayList<String> shown = new ArrayList<>();
         for (int i = 0; i < shortcuts.length(); i++) {
             JSONObject item = shortcuts.optJSONObject(i);
-            if (item == null || !item.optBoolean("is_active", true)) continue;
+            if (item == null || !item.optBoolean("is_active", false)) continue;
             String code = item.optString("code", "");
             String pkg = item.optString("package_name", "");
             String name = item.optString("display_name", "اجرای برنامه");
-            if (!code.matches("[0-9*#]{1,12}") || !isAllowedPackage(pkg) || shown.contains(code)) continue;
+            if (!code.matches("[0-9*#]{1,12}") || isBuiltInCommand(code) || !isAllowedPackage(pkg) || shown.contains(code)) continue;
             addCommandGuideRow(list, code, name, "اجرای برنامه نصب‌شده · " + pkg);
             shown.add(code);
-        }
-        if (!shown.contains("110")) {
-            addCommandGuideRow(list, "110", "اجرای GPTYAR", "بازکردن برنامه GPTYAR");
-            shown.add("110");
-        }
-        if (!shown.contains("86")) {
-            addCommandGuideRow(list, "86", "اجرای Call of Duty", "بازکردن بازی Call of Duty Mobile");
-            shown.add("86");
         }
         if (!shown.contains("1395")) {
             addCommandGuideRow(list, "1395", "مکالمه بی‌سیم دو نفره", "ورود به بخش مکالمه؛ ساخت اتاق یا پیوستن با کد شش‌رقمی");
@@ -1499,8 +1531,8 @@ public class MainActivity extends Activity {
     private void loadShortcuts() {
         new Thread(()->{
             try{
-                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_shortcuts?select=code,package_name,display_name,is_active&is_active=eq.true&order=sort_order.asc");
-                shortcuts=rows;
+                JSONArray rows=requestJsonArray(SHORTCUTS_URL);
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) shortcuts=rows; });
             }catch(Exception ignored){}
         }).start();
     }
