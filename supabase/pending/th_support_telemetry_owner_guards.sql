@@ -151,11 +151,21 @@ grant execute on function public.th_support_message_page(uuid,text,uuid,integer,
 
 
 -- Only the server can resolve an administrator email. Other projects' users are excluded.
-create function public.th_admin_user_for_email(p_email text)
-returns uuid language sql stable set search_path='' as $$
+create schema if not exists th_private;
+revoke all on schema th_private from public,anon,authenticated;
+grant usage on schema th_private to service_role;
+create function th_private.th_admin_user_for_email(p_email text)
+returns uuid language sql stable security definer set search_path='' as $$
   select a.user_id from public.th_admins a join auth.users u on u.id=a.user_id
-  where lower(u.email)=lower(p_email) and u.email_confirmed_at is not null
+  where (select auth.jwt()->>'role')='service_role'
+    and lower(u.email)=lower(p_email) and u.email_confirmed_at is not null
   limit 1
+$$;
+revoke all on function th_private.th_admin_user_for_email(text) from public,anon,authenticated;
+grant execute on function th_private.th_admin_user_for_email(text) to service_role;
+create function public.th_admin_user_for_email(p_email text)
+returns uuid language sql stable security invoker set search_path='' as $$
+  select th_private.th_admin_user_for_email(p_email)
 $$;
 revoke all on function public.th_admin_user_for_email(text) from public,anon,authenticated;
 grant execute on function public.th_admin_user_for_email(text) to service_role;
