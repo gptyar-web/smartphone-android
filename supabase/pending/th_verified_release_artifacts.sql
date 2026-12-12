@@ -115,19 +115,25 @@ grant execute on function public.th_unpublish_verified_release(uuid) to authenti
 revoke insert,update,delete on public.th_app_releases from anon,authenticated;
 revoke execute on function public.th_publish_release_v2(text,integer,text,text,text,integer,text,integer,text) from authenticated;
 revoke execute on function public.th_publish_release_from_ci_v2(text,integer,text,text,text,integer,text) from service_role;
+revoke execute on function public.th_publish_release_from_ci(text,integer,text,text,text,integer) from service_role;
 
+-- Only the server can write to releases/; clients may manage drafts/ under the existing role checks.
+-- This closes the race between CI hash verification and candidate registration.
+alter policy th_apk_admin_upload on storage.objects
+ with check(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_can_publish())
+ and (select public.th_mfa_access_ok()) and (select auth.jwt()->>'aal')='aal2');
 -- Verified staged APKs are protected even before publication.
 alter policy th_apk_admin_update on storage.objects
- using(bucket_id='telefon-hooshmand-apks' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
+ using(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
  and (select auth.jwt()->>'aal')='aal2'
  and not exists(select 1 from public.th_app_releases r where r.apk_object_path=storage.objects.name and (r.is_published or r.published_at is not null))
  and not exists(select 1 from public.th_verified_release_artifacts a where a.apk_object_path=storage.objects.name))
- with check(bucket_id='telefon-hooshmand-apks' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
+ with check(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
  and (select auth.jwt()->>'aal')='aal2'
  and not exists(select 1 from public.th_app_releases r where r.apk_object_path=storage.objects.name and (r.is_published or r.published_at is not null))
  and not exists(select 1 from public.th_verified_release_artifacts a where a.apk_object_path=storage.objects.name));
 alter policy th_apk_admin_delete on storage.objects
- using(bucket_id='telefon-hooshmand-apks' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
+ using(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
  and (select auth.jwt()->>'aal')='aal2'
  and not exists(select 1 from public.th_app_releases r where r.apk_object_path=storage.objects.name and (r.is_published or r.published_at is not null))
  and not exists(select 1 from public.th_verified_release_artifacts a where a.apk_object_path=storage.objects.name));
