@@ -103,6 +103,10 @@ public class MainActivity extends Activity {
     private boolean installPermissionDialogVisible;
     private boolean infoScreenVisible;
     private boolean lockPromptShown;
+    private boolean lockAuthenticated;
+    private boolean installingUpdate;
+    private static final int REQUEST_DEVICE_LOCK = 4104;
+    private static final int REQUEST_APK_INSTALL = 4107;
     private String currentPage = "dialer";
     private ToneGenerator toneGenerator;
     private VoiceRoomClient voiceRoomClient;
@@ -150,6 +154,7 @@ public class MainActivity extends Activity {
         w.setNavigationBarColor(bg());
         w.getDecorView().setSystemUiVisibility(0);
         showDialer();
+        updateLockVisibility();
         loadRemoteSettings();
         loadCreatorName();
         loadShortcuts();
@@ -177,15 +182,31 @@ public class MainActivity extends Activity {
             pendingUpdateFile = null;
             installApk(f);
         }
-        if (prefs != null && prefs.getBoolean("biometric_lock", false) && !lockPromptShown) {
-            lockPromptShown = true;
+        updateLockVisibility();
+        if (isLockEnabled() && !lockAuthenticated && !lockPromptShown && !installingUpdate) {
             showDeviceLock();
         }
     }
 
     @Override protected void onPause() {
         commandRequestGeneration++;
+        if (isLockEnabled()) {
+            lockAuthenticated = false;
+            updateLockVisibility();
+        }
         super.onPause();
+    }
+
+    private boolean isLockEnabled() {
+        return prefs != null && prefs.getBoolean("biometric_lock", false);
+    }
+
+    private void updateLockVisibility() {
+        View content = findViewById(android.R.id.content);
+        boolean locked = isLockEnabled() && !lockAuthenticated;
+        if (isLockEnabled()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (content != null) content.setVisibility(locked ? View.INVISIBLE : View.VISIBLE);
     }
 
     @Override public void onBackPressed() {
@@ -217,13 +238,15 @@ public class MainActivity extends Activity {
                 showInstallPermissionGuide();
             }
         }
-        if (requestCode == 4104) {
-            if (resultCode != RESULT_OK) {
-                lockPromptShown = false;
-                finish();
-                return;
-            }
-            lockPromptShown = true;
+        if (requestCode == REQUEST_DEVICE_LOCK) {
+            lockPromptShown = false;
+            lockAuthenticated = resultCode == RESULT_OK;
+            updateLockVisibility();
+            if (!lockAuthenticated) { finish(); return; }
+        }
+        if (requestCode == REQUEST_APK_INSTALL) {
+            installingUpdate = false;
+            updateDialogShown = false;
         }
     }
 
@@ -1118,7 +1141,14 @@ public class MainActivity extends Activity {
                     prefs.edit().putBoolean("biometric_lock", false).apply();
                     toast("ابتدا قفل صفحه دستگاه را فعال کنید.");
                     showSettingsScreen();
+                } else {
+                    lockAuthenticated = false;
+                    updateLockVisibility();
+                    showDeviceLock();
                 }
+            } else {
+                lockAuthenticated = false;
+                updateLockVisibility();
             }
         });
         addSwitch(c, "نمایش اعلان‌ها", "نمایش اطلاعیه‌های منتشرشده در برنامه و نوار اعلان اندروید", "announcements_enabled", true, v -> {
@@ -1491,14 +1521,20 @@ public class MainActivity extends Activity {
         }catch(Exception e){toast("فایل پشتیبان معتبر نیست.");}
     }
     private void showDeviceLock() {
+        if (lockPromptShown || !isLockEnabled()) return;
         KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
-        if(Build.VERSION.SDK_INT>=23&&km!=null&&km.isDeviceSecure()){
-            Intent i=km.createConfirmDeviceCredentialIntent("قفل تلفن هوشمند","برای ورود، هویت خود را تأیید کنید.");
-            if(i!=null)startActivityForResult(i,4104);
-        }else {
-            prefs.edit().putBoolean("biometric_lock",false).apply();
-            lockPromptShown=true;
-            toast("قفل امن دستگاه فعال نیست؛ قفل برنامه غیرفعال شد.");
+        try {
+            Intent i = km != null && km.isDeviceSecure()
+                    ? km.createConfirmDeviceCredentialIntent("قفل تلفن هوشمند","برای ورود، هویت خود را تأیید کنید.") : null;
+            if (i == null) throw new IllegalStateException("Device credential unavailable");
+            lockPromptShown = true;
+            startActivityForResult(i, REQUEST_DEVICE_LOCK);
+        } catch (RuntimeException e) {
+            lockPromptShown = false;
+            lockAuthenticated = false;
+            updateLockVisibility();
+            toast("احراز هویت امن دستگاه در دسترس نیست. قفل صفحه را در تنظیمات اندروید فعال کنید.");
+            finish();
         }
     }
 
@@ -1597,7 +1633,7 @@ public class MainActivity extends Activity {
                 String channel=prefs.getBoolean("beta_channel",false)?"beta":"stable";
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_releases?select=version_name,version_code,release_notes,update_policy,apk_object_path,min_supported_version_code,rollout_percent,channel,apk_sha256&is_published=eq.true&order=version_code.desc&limit=30");
                 JSONObject candidate=null;
-                int bucket=Math.floorMod(installId.hashCode(),100);
+                int bucket=((installId.hashCode() % 100) + 100) % 100;
                 for(int i=0;i<rows.length();i++){
                     JSONObject r=rows.optJSONObject(i);if(r==null)continue;
                     if(!channel.equals(r.optString("channel","stable")))continue;
@@ -1635,7 +1671,7 @@ public class MainActivity extends Activity {
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(mandatory?"بروزرسانی ضروری":"بروزرسانی جدید").setMessage(msg)
                 .setPositiveButton("دانلود و نصب",(d,w)->downloadAndInstall(release));
         if(!mandatory)b.setNegativeButton("بعداً",(d,w)->updateDialogShown=false);
-        AlertDialog dialog=b.create();dialog.setCancelable(!mandatory);dialog.setCanceledOnTouchOutside(!mandatory);dialog.show();
+        AlertDialog dialog=b.create();dialog.setCancelable(!mandatory);dialog.setCanceledOnTouchOutside(!mandatory);dialog.setOnCancelListener(d -> updateDialogShown=false);dialog.show();
     }
     private void downloadAndInstall(JSONObject release) {
         if(prefs.getBoolean("wifi_only",false)&&!isWifiConnected()){toast("دانلود فقط از طریق Wi-Fi فعال است.");updateDialogShown=false;return;}
@@ -1658,7 +1694,8 @@ public class MainActivity extends Activity {
                 int status=c.getResponseCode();boolean append=status==206;
                 if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
                 if(!append)existing=0;
-                long total=c.getContentLengthLong()+existing;
+                long total=Long.parseLong(c.getHeaderField("Content-Length") == null ? "-1" : c.getHeaderField("Content-Length"));
+                if (total >= 0) total += existing;
                 try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,append)){
                     byte[] buf=new byte[16384];int n;long done=existing;
                     while((n=in.read(buf))!=-1){out.write(buf,0,n);done+=n;
@@ -1742,10 +1779,11 @@ public class MainActivity extends Activity {
             Intent i=new Intent(Intent.ACTION_INSTALL_PACKAGE);
             i.setDataAndType(uri,"application/vnd.android.package-archive");
             i.putExtra(Intent.EXTRA_RETURN_RESULT,true);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            installingUpdate = true;
+            startActivityForResult(i, REQUEST_APK_INSTALL);
             recordTelemetry("install_opened",BuildConfig.VERSION_CODE,0,null);
-        }catch(Exception e){updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
+        }catch(Exception e){installingUpdate=false;updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
     }
     private void recordTelemetry(String event,int from,int to,String diagnostic) {
         new Thread(()->{
