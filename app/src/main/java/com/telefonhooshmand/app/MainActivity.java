@@ -77,7 +77,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
-    private static final String SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
+    private static final String SUPABASE_URL = BuildConfig.TH_OFFLINE_TEST ? "https://127.0.0.1:1" : "https://efibfevyiepkwpnobaro.supabase.co";
     private static final String SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
     private static final String APK_BUCKET = "telefon-hooshmand-apks";
     private static final String SUPPORT_FUNCTION = SUPABASE_URL + "/functions/v1/th-support";
