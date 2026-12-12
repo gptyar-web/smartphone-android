@@ -3,6 +3,10 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
+      stage:
+        description: 'Register a verified candidate for manual Stable/Beta publication in the panel'
+        type: boolean
+        default: false
       publish:
         description: 'Publish stable only after verified release acceptance'
         type: boolean
@@ -147,7 +151,7 @@ jobs:
           retention-days: 30
 
   publish:
-    if: github.ref == 'refs/heads/main' && inputs.publish == true
+    if: github.ref == 'refs/heads/main' && (inputs.publish == true || inputs.stage == true)
     needs: build
     runs-on: ubuntu-latest
     environment: stable-release
@@ -180,13 +184,18 @@ jobs:
           (cd dist && sha256sum --check release.sha256)
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/release-signature.txt)"
           test -n "$actual" && test "${actual,,}" = "${EXPECTED_CERT,,}" || { echo "::error::Original signing certificate not verified."; exit 1; }
-      - name: Publish verified signed APK
+      - name: Stage or publish verified signed APK
+        env:
+          PUBLISH_STABLE: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           APK="dist/TelefonHooshmand-release.apk"
           VERSION_NAME="$(jq -er '.version_name' dist/metadata.json)"
           VERSION_CODE="$(jq -er '.version_code' dist/metadata.json)"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          CERT_SHA256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/release-signature.txt)"
+          MODE=stage
+          if [ "$PUBLISH_STABLE" = "true" ]; then MODE=publish; fi
           RELEASE_NOTES_B64="$(base64 -w 0 release/notes.fa.txt)"
           OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=telefon-hooshmand-release-upload"
           OIDC_TOKEN="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$OIDC_URL" | jq -er '.value')"
@@ -199,5 +208,7 @@ jobs:
             -H "x-th-update-policy: optional" \
             -H "x-th-min-supported-version-code: 1" \
             -H "x-th-release-notes-base64: $RELEASE_NOTES_B64" \
+            -H "x-th-apk-cert-sha256: $CERT_SHA256" \
+            -H "x-th-release-mode: $MODE" \
             -H "x-th-apk-sha256: $APK_SHA256" \
             --data-binary @"$APK"
