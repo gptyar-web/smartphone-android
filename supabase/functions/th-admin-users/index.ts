@@ -34,6 +34,23 @@ Deno.serve(async req=>{
   const url=Deno.env.get("SUPABASE_URL")??"", key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
   if(!url||!key) return json({error:"server_configuration_error"},500);
   const admin=createClient(url,key,{auth:{autoRefreshToken:false,persistSession:false}});
+  if(action==="request_password_recovery"){
+   const email=typeof body.email==="string"?body.email.trim().toLowerCase():"";
+   if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.endsWith(".invalid"))return json({success:true});
+   const quotaKey=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("recovery:"+email+":"+key))),b=>b.toString(16).padStart(2,"0")).join("");
+   const {data:allowed,error:quotaError}=await admin.rpc("th_consume_request_quota",{p_scope:"admin_login",p_key:quotaKey,p_limit:3,p_seconds:900});
+   if(quotaError)throw quotaError;
+   if(!allowed)return json({success:true});
+   const {data:profile,error:profileError}=await admin.rpc("th_admin_user_for_email",{p_email:email});
+   if(profileError)throw profileError;
+   if(!profile)return json({success:true});
+   let publishable=Deno.env.get("SUPABASE_ANON_KEY")??"";
+   try{publishable=JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")??"{}").default||publishable;}catch{}
+   if(!publishable)return json({error:"server_configuration_error"},500);
+   const authClient=createClient(url,publishable,{auth:{autoRefreshToken:false,persistSession:false}});
+   await authClient.auth.resetPasswordForEmail(email,{redirectTo:"https://gptyar-web.github.io/smartphone-android/"});
+   return json({success:true});
+  }
   if(action==="login"){
    const username=typeof body.username==="string"?body.username.trim():"";
    const password=typeof body.password==="string"?body.password:"";
