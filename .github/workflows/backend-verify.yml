@@ -1,0 +1,46 @@
+name: Verify isolated Supabase database
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'fix/**'
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/backend-verify.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: backend-verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.122.0
+      - name: Initialize isolated test stack
+        run: |
+          set -euo pipefail
+          if [ ! -f supabase/config.toml ]; then supabase init; fi
+          supabase start
+      - name: Apply proposed SQL only to runner-local database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 54322
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_storage_audit_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_ci_release_v2.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_support_telemetry_owner_guards.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/local_security_checks.sql
+      - name: Stop isolated stack
+        if: always()
+        run: supabase stop --no-backup
