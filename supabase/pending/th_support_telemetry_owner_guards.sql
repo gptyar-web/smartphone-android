@@ -1,7 +1,7 @@
 -- Pending integration migration; apply only in isolated test DB first.
 begin;
 create table public.th_request_quotas (
-  scope text not null check (scope in ('support','telemetry')),
+  scope text not null check (scope in ('support','telemetry','admin_login')),
   quota_key text not null,
   window_start timestamptz not null,
   hits integer not null check (hits>0),
@@ -14,7 +14,7 @@ create function public.th_consume_request_quota(p_scope text,p_key text,p_limit 
 returns boolean language plpgsql set search_path='' as $$
 declare v_window timestamptz; v_hits integer;
 begin
-  if p_scope not in ('support','telemetry') or p_key is null or length(p_key)>128
+  if p_scope not in ('support','telemetry','admin_login') or p_key is null or length(p_key)>128
      or p_limit not between 1 and 1000 or p_seconds not between 1 and 86400
   then return false; end if;
   v_window := to_timestamp(floor(extract(epoch from statement_timestamp())/p_seconds)*p_seconds);
