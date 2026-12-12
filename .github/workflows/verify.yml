@@ -47,7 +47,7 @@ jobs:
             app/build/test-results/
           if-no-files-found: warn
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - name: Check JavaScript syntax
