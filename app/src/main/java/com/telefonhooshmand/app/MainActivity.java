@@ -96,6 +96,10 @@ public class MainActivity extends Activity {
     private String creatorName = "";
     private String appDescription = "شماره‌گیر هوشمند با طراحی مشکی و قرمز";
     private boolean supportEnabled = true;
+    private long supportGeneration;
+    private boolean maintenanceActive;
+    private boolean voiceFeatureEnabled=true;
+    private boolean shortcutFeatureEnabled=true;
     private String installId;
     private String supportToken;
     private File pendingUpdateFile;
@@ -194,6 +198,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         commandRequestGeneration++;
+        if(voiceRoomClient!=null&&voiceRoomClient.isMicEnabled())voiceRoomClient.setMicEnabled(false);
         if (isLockEnabled()) {
             lockAuthenticated = false;
             updateLockVisibility();
@@ -528,6 +533,7 @@ public class MainActivity extends Activity {
         if (DialerInput.shouldDialEmergency(value, this::isEmergencyNumber)) { dialEnteredNumber(); return; }
         value = DialerInput.commandCode(value, this::isEmergencyNumber);
         if ("1395".equals(value)) {
+            if(maintenanceActive||!voiceFeatureEnabled){toast("مکالمه صوتی موقتاً در دسترس نیست.");return;}
             addHistory(value, "ورود به مکالمه بی‌سیم");
             enteredNumber.setLength(0);
             refreshNumber();
@@ -536,6 +542,7 @@ public class MainActivity extends Activity {
         }
         if (isBuiltInCommand(value)) { executeSystemCommand(value); return; }
         if (!value.matches("[0-9*#]{1,12}")) { toast("کد فرمان نامعتبر است."); return; }
+        if(maintenanceActive||!shortcutFeatureEnabled){toast("کدهای راه دور موقتاً در دسترس نیستند.");return;}
 
         // Remote commands are authoritative only after a fresh server response.
         // Never fall back to hardcoded package shortcuts if an administrator disables one.
@@ -933,6 +940,7 @@ public class MainActivity extends Activity {
     }
 
     private void startVoiceRoomCreate() {
+        if(maintenanceActive||!voiceFeatureEnabled){toast("مکالمه صوتی موقتاً در دسترس نیست.");return;}
         initVoiceRoomClient();
         activeVoiceCode = "";
         showVoiceWaitingScreen("", "در حال ساخت اتاق و دریافت کد اتصال...");
@@ -1389,9 +1397,10 @@ public class MainActivity extends Activity {
 
     private void showSupportScreen() {
         currentPage="support";
+        supportGeneration++;
         LinearLayout root=verticalRoot(); addHeader(root,"مرکز پشتیبانی");
         ScrollView sc=scroll(root); LinearLayout c=column(sc);
-        if (!prefs.getBoolean("support_enabled", true)) {
+        if (maintenanceActive || !prefs.getBoolean("support_enabled", true)) {
             addText(c,"مرکز پشتیبانی موقتاً غیرفعال است.",17,fg(),true);
             addText(c,"در صورت نیاز، بعداً دوباره مراجعه کنید یا از راه ارتباطی ثبت‌شده در تنظیمات استفاده کنید.",12,muted(),false);
             setContentView(root);
@@ -1428,7 +1437,7 @@ public class MainActivity extends Activity {
         return result;
     }
     private void createSupportTicket(String subject,String message) {
-        if(subject.trim().isEmpty()||message.trim().isEmpty()){toast("موضوع و متن پیام را کامل وارد کنید.");return;}
+        if(subject.trim().isEmpty()||message.trim().isEmpty()||subject.trim().length()>120||message.trim().length()>4000){toast("موضوع و متن پیام را کامل و در محدوده مجاز وارد کنید.");return;}
         new Thread(()->{
             try{
                 JSONObject p=supportPayload("create");p.put("subject",subject.trim());p.put("message",message.trim());
@@ -1438,40 +1447,66 @@ public class MainActivity extends Activity {
         }).start();
     }
     private void loadSupportTickets(LinearLayout list,TextView status) {
+        loadSupportTicketPage(list,status,0,++supportGeneration);
+    }
+    private void loadSupportTicketPage(LinearLayout list,TextView status,int offset,long generation) {
         new Thread(()->{
             try{
-                JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
+                JSONObject p=supportPayload("list");p.put("offset",offset);p.put("limit",25);p.put("include_messages",false);
+                JSONObject result=postJson(SUPPORT_FUNCTION,p);
                 JSONArray rows=result.optJSONArray("tickets"); if(rows==null)rows=new JSONArray();
                 JSONArray finalRows=rows;
                 runOnUiThread(()->{
-                    list.removeAllViews();status.setText(finalRows.length()+" درخواست ثبت‌شده");
+                    if(generation!=supportGeneration||isDestroyed()||!"support".equals(currentPage))return;
+                    if(offset==0)list.removeAllViews();status.setText((offset+finalRows.length())+" درخواست نمایش داده شده");
                     if(finalRows.length()==0)addText(list,"هنوز درخواستی ثبت نکرده‌اید.",12,muted(),false);
                     for(int i=0;i<finalRows.length();i++){
                         JSONObject t=finalRows.optJSONObject(i);if(t==null)continue;
                         String id=t.optString("id"), title=t.optString("subject"), state=t.optString("status");
                         addButton(list,title+"  ·  "+supportStatus(state),false,()->showSupportConversation(id,title));
                     }
+                    if(result.optBoolean("has_more",false))addButton(list,"درخواست‌های بیشتر",false,()->{
+                        list.removeViewAt(list.getChildCount()-1);
+                        loadSupportTicketPage(list,status,offset+finalRows.length(),generation);
+                    });
                 });
             }catch(Exception e){runOnUiThread(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
         }).start();
     }
     private String supportStatus(String s){if("answered".equals(s))return "پاسخ داده شده";if("in_progress".equals(s))return "در حال بررسی";if("closed".equals(s))return "بسته شده";return "در انتظار پاسخ";}
     private void showSupportConversation(String ticketId,String title) {
+        showSupportConversationPage(ticketId,title,0);
+    }
+    private void showSupportConversationPage(String ticketId,String title,int offset) {
+        final long generation=++supportGeneration;
+        final String page=currentPage;
         new Thread(()->{
             try{
-                JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
-                JSONArray rows=result.optJSONArray("tickets");JSONObject selected=null;
-                if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null&&ticketId.equals(t.optString("id"))){selected=t;break;}}
-                JSONObject finalSelected=selected;
-                runOnUiThread(()->renderSupportConversation(ticketId,title,finalSelected));
-            }catch(Exception e){runOnUiThread(()->toast("گفت‌وگو دریافت نشد."));}
+                JSONObject selected;
+                try{
+                    JSONObject p=supportPayload("messages");p.put("ticket_id",ticketId);p.put("offset",offset);p.put("limit",50);
+                    selected=postJson(SUPPORT_FUNCTION,p).optJSONObject("ticket");
+                }catch(IllegalStateException e){
+                    if(!"unknown_action".equals(e.getMessage())||offset!=0)throw e;
+                    JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
+                    JSONArray rows=result.optJSONArray("tickets");selected=null;
+                    if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null&&ticketId.equals(t.optString("id"))){selected=t;break;}}
+                }
+                final JSONObject ticket=selected;
+                runOnUiThread(()->{
+                    if(generation!=supportGeneration||isDestroyed()||!page.equals(currentPage))return;
+                    renderSupportConversation(ticketId,title,ticket,offset);
+                });
+            }catch(Exception e){runOnUiThread(()->{if(generation==supportGeneration&&!isDestroyed())toast("گفت‌وگو دریافت نشد.");});}
         }).start();
     }
-    private void renderSupportConversation(String ticketId,String title,JSONObject ticket) {
+    private void renderSupportConversation(String ticketId,String title,JSONObject ticket,int offset) {
         if(ticket==null){toast("درخواست پیدا نشد.");return;}
         currentPage="support_thread";
         LinearLayout root=verticalRoot();addHeader(root,title);
         ScrollView sc=scroll(root);LinearLayout c=column(sc);
+        if(ticket.optBoolean("has_more",false))addButton(c,"پیام‌های قدیمی‌تر",false,()->showSupportConversationPage(ticketId,title,offset+50));
+        if(offset>0)addButton(c,"پیام‌های جدیدتر",false,()->showSupportConversationPage(ticketId,title,Math.max(0,offset-50)));
         JSONArray messages=ticket.optJSONArray("messages");
         if(messages!=null)for(int i=0;i<messages.length();i++){
             JSONObject m=messages.optJSONObject(i);if(m==null)continue;
@@ -1491,7 +1526,7 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
     private void sendSupportReply(String ticketId,String message) {
-        if(message.trim().isEmpty()){toast("متن پاسخ را وارد کنید.");return;}
+        if(message.trim().isEmpty()||message.trim().length()>4000){toast("متن پاسخ را در محدوده مجاز وارد کنید.");return;}
         new Thread(()->{
             try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
             catch(Exception e){runOnUiThread(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
@@ -1636,10 +1671,18 @@ public class MainActivity extends Activity {
                     supportEnabled=o.optBoolean("support_enabled",true);
                     prefs.edit().putString("support_email",o.optString("support_email",""))
                         .putBoolean("support_enabled",supportEnabled).apply();
-                    if(o.optBoolean("maintenance_mode",false)){
-                        String m=o.optString("maintenance_message","برنامه موقتاً در حال بروزرسانی است.");
-                        runOnUiThread(()->new AlertDialog.Builder(this).setTitle("اطلاعیه سامانه").setMessage(m).setPositiveButton("متوجه شدم",null).show());
-                    }
+                    final boolean maintenance=o.optBoolean("maintenance_mode",false);
+                    final JSONObject flags=o.optJSONObject("feature_flags");
+                    final String m=o.optString("maintenance_message","برنامه موقتاً در حال بروزرسانی است.");
+                    runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
+                        boolean newlyActive=maintenance&&!maintenanceActive;
+                        maintenanceActive=maintenance;
+                        voiceFeatureEnabled=flags==null||flags.optBoolean("voice_enabled",true);
+                        shortcutFeatureEnabled=flags==null||flags.optBoolean("shortcuts_enabled",true);
+                        if(newlyActive&&(!isLockEnabled()||lockAuthenticated))
+                            new AlertDialog.Builder(this).setTitle("اطلاعیه سامانه").setMessage(m).setPositiveButton("متوجه شدم",null).show();
+                    });
                 }
             }catch(Exception ignored){}
         }).start();
