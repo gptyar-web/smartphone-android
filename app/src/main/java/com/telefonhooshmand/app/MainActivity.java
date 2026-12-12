@@ -28,6 +28,8 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.ContactsContract;
@@ -37,6 +39,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -79,6 +82,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_RESTORE = 4102;
     private static final int REQUEST_INSTALL_PERMISSION = 4103;
     private static final int REQUEST_NOTIFICATIONS = 4105;
+    private static final int REQUEST_VOICE_MIC = 4106;
     private static final String ANNOUNCEMENT_CHANNEL = "telefon_hooshmand_announcements";
 
     private SharedPreferences prefs;
@@ -99,6 +103,10 @@ public class MainActivity extends Activity {
     private boolean lockPromptShown;
     private String currentPage = "dialer";
     private ToneGenerator toneGenerator;
+    private VoiceRoomClient voiceRoomClient;
+    private EditText voiceCodeInput;
+    private TextView voiceStatusView, voiceMicButton, voiceMicStatusView;
+    private String activeVoiceCode = "";
 
     private int bg() {
         if (prefs.getBoolean("light_theme", false)) return Color.rgb(246,247,250);
@@ -116,6 +124,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("telefon_hooshmand", MODE_PRIVATE);
+        boolean hadPreviousInstall = !prefs.getString("install_id", "").isEmpty();
+        int lastSeenVersionCode = prefs.getInt("last_seen_version_code", 0);
         try {
             vazir = Typeface.createFromAsset(getAssets(), "fonts/Vazirmatn-Regular.ttf");
             vazirBold = Typeface.createFromAsset(getAssets(), "fonts/Vazirmatn-Bold.ttf");
@@ -144,6 +154,18 @@ public class MainActivity extends Activity {
         recordTelemetry("app_opened", 0, 0, null);
         if (prefs.getBoolean("auto_updates", true)) checkForUpdates(false);
         loadAnnouncements();
+        if (hadPreviousInstall && lastSeenVersionCode < BuildConfig.VERSION_CODE) {
+            Handler changesHandler = new Handler(Looper.getMainLooper());
+            changesHandler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (isFinishing()) return;
+                    if (updateDialogShown) { changesHandler.postDelayed(this, 1500); return; }
+                    showWhatsNewDialog(lastSeenVersionCode);
+                }
+            }, 1200);
+        } else {
+            prefs.edit().putInt("last_seen_version_code", BuildConfig.VERSION_CODE).apply();
+        }
     }
 
     @Override protected void onResume() {
@@ -160,7 +182,9 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if ("support_thread".equals(currentPage)) {
+        if (currentPage != null && currentPage.startsWith("voice_")) {
+            confirmLeaveVoiceRoom();
+        } else if ("support_thread".equals(currentPage)) {
             showSupportScreen();
         } else if (!"dialer".equals(currentPage)) {
             showDialer();
@@ -198,6 +222,10 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_VOICE_MIC) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) showVoiceRoomMenu();
+            else toast("برای مکالمه صوتی، اجازه میکروفون لازم است.");
+        }
         if (requestCode == REQUEST_CONTACTS) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) showContactsScreen();
             else toast("برای نمایش مخاطبین، اجازه دسترسی به مخاطبین لازم است.");
@@ -258,14 +286,14 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        Runnable backAction = "support_thread".equals(currentPage) ? this::showSupportScreen : this::showDialer;
+        Runnable backAction = currentPage != null && currentPage.startsWith("voice_") ? this::confirmLeaveVoiceRoom : ("support_thread".equals(currentPage) ? this::showSupportScreen : this::showDialer);
         TextView back = actionButton("‹", false, backAction);
         back.setTextSize(25);
         row.addView(back, new LinearLayout.LayoutParams(dp(46), dp(44)));
         TextView heading = text(title, 19, fg(), true);
         heading.setPadding(dp(12), 0, dp(12), 0);
         row.addView(heading, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        TextView home = actionButton("شماره‌گیر", false, this::showDialer);
+        TextView home = actionButton("شماره‌گیر", false, currentPage != null && currentPage.startsWith("voice_") ? this::confirmLeaveVoiceRoom : this::showDialer);
         home.setTextSize(11);
         row.addView(home);
         root.addView(row);
@@ -437,6 +465,13 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         String value = enteredNumber.toString();
+        if ("1111".equals(value)) {
+            addHistory(value, "ورود به مکالمه بی‌سیم");
+            enteredNumber.setLength(0);
+            refreshNumber();
+            requestVoiceMicrophone();
+            return;
+        }
         String packageName = findShortcut(value);
         if (packageName != null) launchTarget(packageName, value);
         else executeSystemCommand(value);
@@ -567,6 +602,10 @@ public class MainActivity extends Activity {
         if (!shown.contains("86")) {
             addCommandGuideRow(list, "86", "اجرای Call of Duty", "بازکردن بازی Call of Duty Mobile");
             shown.add("86");
+        }
+        if (!shown.contains("1111")) {
+            addCommandGuideRow(list, "1111", "مکالمه بی‌سیم دو نفره", "ساخت اتاق یا ورود با کد اتصال شش‌رقمی");
+            shown.add("1111");
         }
         String[][] commands = {
             {"100","تنظیمات اصلی گوشی","بازکردن تنظیمات اندروید"},
@@ -706,6 +745,255 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             toast("برنامه یا صفحه موردنظر در این دستگاه در دسترس نیست.");
         }
+    }
+
+
+    private void requestVoiceMicrophone() {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            new AlertDialog.Builder(this)
+                    .setTitle("اجازه میکروفون")
+                    .setMessage("برای ارسال صدای شما در مکالمه بی‌سیم، برنامه به میکروفون نیاز دارد. صدا فقط هنگام روشن‌بودن میکروفون ارسال می‌شود.")
+                    .setPositiveButton("اجازه می‌دهم", (d, w) -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_VOICE_MIC))
+                    .setNegativeButton("انصراف", null)
+                    .show();
+        } else {
+            showVoiceRoomMenu();
+        }
+    }
+
+    private void showVoiceRoomMenu() {
+        currentPage = "voice_menu";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "مکالمه بی‌سیم");
+        ScrollView sc = scroll(root);
+        LinearLayout c = column(sc);
+        addText(c, "با یک نفر دیگر اتاق صوتی خصوصی بسازید. هر دو گوشی باید به یک شبکه Wi-Fi یا نقطه اتصال همراه متصل باشند و اینترنت فعال داشته باشند.", 13, muted(), false);
+        addGap(c, 12);
+        addButton(c, "ساخت اتاق جدید و دریافت کد", true, this::startVoiceRoomCreate);
+        addButton(c, "ورود به اتاق با کد اتصال", false, this::showVoiceJoinScreen);
+        addGap(c, 12);
+        addText(c, "برای ساخت اتاق، نفر اول کد شش‌رقمی می‌گیرد. نفر دوم پس از واردکردن 1111، گزینه ورود را انتخاب می‌کند و همان کد را وارد می‌کند.", 11, muted(), false);
+        addText(c, "مکالمه فقط بین دو دستگاه است. میکروفون تا زمانی که دکمه قرمز را فعال نکنید خاموش می‌ماند.", 11, muted(), false);
+        setContentView(root);
+    }
+
+    private void initVoiceRoomClient() {
+        if (voiceRoomClient != null) voiceRoomClient.leave();
+        voiceRoomClient = new VoiceRoomClient(this, new VoiceRoomClient.Listener() {
+            @Override public void onRoomCreated(String code) {
+                activeVoiceCode = code;
+                showVoiceWaitingScreen(code, "کد را برای نفر دوم بفرستید.");
+            }
+            @Override public void onRoomJoined() {
+                showVoiceCallScreen("به اتاق متصل شدی؛ منتظر برقراری ارتباط صوتی...");
+            }
+            @Override public void onPeerReady() {
+                showVoiceCallScreen("نفر دوم متصل شد؛ در حال برقراری تماس...");
+            }
+            @Override public void onCallConnected() {
+                showVoiceCallScreen("ارتباط صوتی برقرار است.");
+            }
+            @Override public void onStatus(String message) {
+                if (voiceStatusView != null) voiceStatusView.setText(message);
+            }
+            @Override public void onMicChanged(boolean enabled) {
+                updateVoiceMicUi(enabled);
+            }
+            @Override public void onError(String message) {
+                if (voiceStatusView != null) voiceStatusView.setText(message);
+                toast(message);
+            }
+            @Override public void onEnded() {
+                voiceRoomClient = null;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                voiceStatusView = null;
+                voiceMicButton = null;
+                voiceMicStatusView = null;
+                showDialer();
+                toast("مکالمه توسط طرف مقابل پایان یافت.");
+            }
+        });
+    }
+
+    private void startVoiceRoomCreate() {
+        initVoiceRoomClient();
+        activeVoiceCode = "";
+        showVoiceWaitingScreen("", "در حال ساخت اتاق و دریافت کد اتصال...");
+        voiceRoomClient.createRoom();
+    }
+
+    private void showVoiceJoinScreen() {
+        currentPage = "voice_join";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "ورود به اتاق مکالمه");
+        ScrollView sc = scroll(root);
+        LinearLayout c = column(sc);
+        addText(c, "کد شش‌رقمی را از سازنده اتاق دریافت کنید.", 13, muted(), false);
+        voiceCodeInput = new EditText(this);
+        voiceCodeInput.setSingleLine(true);
+        voiceCodeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        voiceCodeInput.setTextSize(25);
+        voiceCodeInput.setTextColor(fg());
+        voiceCodeInput.setHintTextColor(muted());
+        voiceCodeInput.setHint("کد اتصال");
+        voiceCodeInput.setGravity(Gravity.CENTER);
+        voiceCodeInput.setTextDirection(View.TEXT_DIRECTION_LTR);
+        voiceCodeInput.setPadding(dp(12), dp(12), dp(12), dp(12));
+        voiceCodeInput.setBackground(rounded(surface2(), RED, 13));
+        LinearLayout.LayoutParams inputP = new LinearLayout.LayoutParams(-1, dp(62));
+        inputP.topMargin = dp(12);
+        c.addView(voiceCodeInput, inputP);
+        addButton(c, "اتصال به اتاق", true, () -> {
+            String code = asciiDigits(voiceCodeInput.getText().toString()).replaceAll("\\s+", "");
+            if (!code.matches("[0-9]{6}")) {
+                toast("کد اتصال باید شش رقم باشد.");
+                return;
+            }
+            activeVoiceCode = code;
+            initVoiceRoomClient();
+            showVoiceWaitingScreen("", "در حال اتصال به اتاق...");
+            voiceRoomClient.joinRoom(code);
+        });
+        setContentView(root);
+    }
+
+    private void showVoiceWaitingScreen(String code, String status) {
+        currentPage = "voice_waiting";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "اتاق مکالمه");
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(12), dp(14), dp(12), dp(14));
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
+        addText(content, "کد اتصال را فقط برای یک نفر ارسال کنید.", 13, muted(), false);
+        if (code != null && !code.isEmpty()) {
+            TextView codeView = text(displayDigits(code), 36, RED, true);
+            codeView.setGravity(Gravity.CENTER);
+            codeView.setTextDirection(View.TEXT_DIRECTION_LTR);
+            codeView.setBackground(rounded(surface2(), RED, 18));
+            LinearLayout.LayoutParams codeP = new LinearLayout.LayoutParams(-1, dp(92));
+            codeP.topMargin = dp(14);
+            codeP.bottomMargin = dp(14);
+            content.addView(codeView, codeP);
+            addButton(content, "کپی کد اتصال", false, () -> {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("کد اتاق", code));
+                    toast("کد اتصال کپی شد.");
+                }
+            });
+        }
+        voiceStatusView = text(status, 13, fg(), true);
+        voiceStatusView.setGravity(Gravity.CENTER);
+        voiceStatusView.setPadding(dp(6), dp(18), dp(6), dp(18));
+        content.addView(voiceStatusView, new LinearLayout.LayoutParams(-1, -2));
+        addText(content, "برای برقرارماندن اتصال، برنامه را تا شروع مکالمه باز نگه دارید.", 11, muted(), false);
+        addButton(root, "لغو و بازگشت", false, this::confirmLeaveVoiceRoom);
+        setContentView(root);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void showVoiceCallScreen(String status) {
+        currentPage = "voice_call";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "مکالمه صوتی");
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(12), dp(12), dp(12), dp(12));
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
+        addText(content, "اتاق خصوصی · کد " + displayDigits(activeVoiceCode), 12, muted(), false);
+        voiceStatusView = text(status, 14, fg(), true);
+        voiceStatusView.setGravity(Gravity.CENTER);
+        voiceStatusView.setPadding(dp(8), dp(16), dp(8), dp(16));
+        content.addView(voiceStatusView, new LinearLayout.LayoutParams(-1, -2));
+        voiceMicButton = text("🎙", 38, Color.WHITE, true);
+        voiceMicButton.setGravity(Gravity.CENTER);
+        voiceMicButton.setElevation(dp(8));
+        LinearLayout.LayoutParams micP = new LinearLayout.LayoutParams(dp(124), dp(124));
+        micP.topMargin = dp(16);
+        micP.bottomMargin = dp(12);
+        content.addView(voiceMicButton, micP);
+        voiceMicButton.setOnClickListener(v -> {
+            if (voiceRoomClient != null) voiceRoomClient.setMicEnabled(!voiceRoomClient.isMicEnabled());
+        });
+        voiceMicStatusView = text("میکروفون خاموش است؛ برای صحبت دکمه قرمز را بزنید.", 12, muted(), false);
+        voiceMicStatusView.setGravity(Gravity.CENTER);
+        content.addView(voiceMicStatusView, new LinearLayout.LayoutParams(-1, -2));
+        addButton(root, "پایان مکالمه", false, this::confirmLeaveVoiceRoom);
+        updateVoiceMicUi(voiceRoomClient != null && voiceRoomClient.isMicEnabled());
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setContentView(root);
+    }
+
+    private void updateVoiceMicUi(boolean enabled) {
+        if (voiceMicButton != null) {
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(enabled ? Color.rgb(174, 24, 42) : RED);
+            circle.setStroke(dp(enabled ? 5 : 2), enabled ? Color.rgb(255, 170, 180) : Color.rgb(115, 22, 34));
+            voiceMicButton.setBackground(circle);
+            voiceMicButton.setText("🎙");
+        }
+        if (voiceMicStatusView != null) {
+            voiceMicStatusView.setText(enabled ? "میکروفون روشن است؛ صدای شما ارسال می‌شود." : "میکروفون خاموش است؛ برای صحبت دکمه قرمز را بزنید.");
+            voiceMicStatusView.setTextColor(enabled ? RED : muted());
+        }
+    }
+
+    private void confirmLeaveVoiceRoom() {
+        new AlertDialog.Builder(this)
+                .setTitle("پایان مکالمه")
+                .setMessage("آیا می‌خواهید اتاق صوتی را ببندید و از مکالمه خارج شوید؟")
+                .setPositiveButton("پایان مکالمه", (d, w) -> finishVoiceRoom())
+                .setNegativeButton("ادامه مکالمه", null)
+                .show();
+    }
+
+    private void finishVoiceRoom() {
+        if (voiceRoomClient != null) {
+            voiceRoomClient.leave();
+            voiceRoomClient = null;
+        }
+        voiceStatusView = null;
+        voiceMicButton = null;
+        voiceMicStatusView = null;
+        voiceCodeInput = null;
+        activeVoiceCode = "";
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        showDialer();
+    }
+
+    private void showWhatsNewDialog(int previousVersionCode) {
+        String message = "مکالمه صوتی بی‌سیم دو نفره با کد دستوری 1111 اضافه شد.\n\n"
+                + "• ساخت اتاق خصوصی و دریافت کد شش‌رقمی\n"
+                + "• پیوستن نفر دوم با واردکردن کد اتصال\n"
+                + "• انتقال صدای زنده با WebRTC\n"
+                + "• دکمه قرمز بزرگ برای روشن و خاموش‌کردن میکروفون\n"
+                + "• پایان امن مکالمه و بستن اتاق\n"
+                + "• نمایش این گزارش فقط یک‌بار پس از بروزرسانی\n\n"
+                + "برای مکالمه، هر دو گوشی را به یک Wi-Fi یا نقطه اتصال همراه با اینترنت وصل کنید.";
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("تغییرات نسخه " + BuildConfig.VERSION_NAME)
+                .setMessage(message)
+                .setPositiveButton("متوجه شدم", (d, w) -> {})
+                .create();
+        dialog.setCancelable(true);
+        dialog.setOnDismissListener(d -> prefs.edit().putInt("last_seen_version_code", BuildConfig.VERSION_CODE).apply());
+        dialog.show();
+    }
+
+    @Override protected void onDestroy() {
+        if (voiceRoomClient != null) {
+            voiceRoomClient.leave();
+            voiceRoomClient = null;
+        }
+        if (toneGenerator != null) {
+            try { toneGenerator.release(); } catch (Exception ignored) {}
+            toneGenerator = null;
+        }
+        super.onDestroy();
     }
 
     private void showInfoScreen() {

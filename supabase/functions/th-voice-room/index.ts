@@ -1,0 +1,218 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "https://efibfevyiepkwpnobaro.supabase.co";
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const APP_PUBLISHABLE_KEY = "sb_publishable_zbEGYX6DGhjFRqf6FWiIWQ_IdYj84nW";
+const ROOM_TTL_MS = 10 * 60 * 1000;
+const ACTIVE_TTL_MS = 20 * 60 * 1000;
+
+const corsHeaders = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "apikey, authorization, content-type",
+  "access-control-allow-methods": "POST, OPTIONS",
+  "cache-control": "no-store",
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function randomHex(bytes = 32): string {
+  const value = new Uint8Array(bytes);
+  crypto.getRandomValues(value);
+  return Array.from(value, (item) => item.toString(16).padStart(2, "0")).join("");
+}
+
+function randomRoomCode(): string {
+  const limit = 0x100000000 - (0x100000000 % 900000);
+  const buffer = new Uint32Array(1);
+  let value = 0;
+  do {
+    crypto.getRandomValues(buffer);
+    value = buffer[0];
+  } while (value >= limit);
+  return String(100000 + (value % 900000));
+}
+
+async function sha256(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (item) => item.toString(16).padStart(2, "0")).join("");
+}
+
+async function dbRequest(path: string, method = "GET", body?: unknown, prefer?: string) {
+  const headers: Record<string, string> = {
+    apikey: SERVICE_ROLE_KEY,
+    authorization: "Bearer " + SERVICE_ROLE_KEY,
+    accept: "application/json",
+  };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (prefer) headers.prefer = prefer;
+  const response = await fetch(SUPABASE_URL + "/rest/v1/" + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const raw = await response.text();
+  let data: unknown = null;
+  if (raw) {
+    try { data = JSON.parse(raw); } catch { data = raw; }
+  }
+  return { ok: response.ok, status: response.status, data };
+}
+
+async function takeRateLimit(ipHash: string, action: "create" | "join", limit: number, windowSeconds: number) {
+  const result = await dbRequest("rpc/th_voice_room_take_rate_limit", "POST", {
+    p_ip_hash: ipHash,
+    p_action: action,
+    p_limit: limit,
+    p_window_seconds: windowSeconds,
+  });
+  if (!result.ok) throw new Error("rate_limit_service_unavailable");
+  return result.data === true;
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!SERVICE_ROLE_KEY) return json({ error: "server_configuration_error" }, 500);
+  if (req.headers.get("apikey") !== APP_PUBLISHABLE_KEY) return json({ error: "invalid_client_key" }, 401);
+
+  try {
+    const body = await req.json();
+    const action = String(body?.action ?? "");
+    if (!["create", "join", "heartbeat", "leave"].includes(action)) {
+      return json({ error: "invalid_action" }, 400);
+    }
+
+    const forwarded = req.headers.get("x-forwarded-for") ?? req.headers.get("x-real-ip") ?? "unknown";
+    const ip = forwarded.split(",")[0].trim().slice(0, 100) || "unknown";
+    const ipHash = await sha256(ip + ":" + SERVICE_ROLE_KEY);
+
+    if (action === "create" || action === "join") {
+      const allowed = await takeRateLimit(ipHash, action, action === "create" ? 3 : 8, 60);
+      if (!allowed) return json({ error: "too_many_attempts", message: "تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید." }, 429);
+    }
+
+    if (action === "create") {
+      const old = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      await dbRequest("th_voice_rooms?or=(expires_at.lt." + encodeURIComponent(old) + ",closed_at.lt." + encodeURIComponent(old) + ")", "DELETE");
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const code = randomRoomCode();
+        const channelSecret = randomHex(32);
+        const participantToken = randomHex(32);
+        const expiresAt = new Date(Date.now() + ROOM_TTL_MS).toISOString();
+        const inserted = await dbRequest("th_voice_rooms", "POST", {
+          code_hash: await sha256(code),
+          channel_secret: channelSecret,
+          host_token_hash: await sha256(participantToken),
+          expires_at: expiresAt,
+        }, "return=representation");
+        if (inserted.ok && Array.isArray(inserted.data) && inserted.data.length === 1) {
+          const room = inserted.data[0] as { id: string };
+          return json({
+            success: true,
+            room_id: room.id,
+            code,
+            room_secret: channelSecret,
+            participant_token: participantToken,
+            role: "host",
+            expires_at: expiresAt,
+          });
+        }
+        if (inserted.status !== 409) {
+          console.error("voice room create failed", inserted.status, inserted.data);
+          return json({ error: "room_create_failed" }, 500);
+        }
+      }
+      return json({ error: "room_code_unavailable" }, 503);
+    }
+
+    if (action === "join") {
+      const code = String(body?.code ?? "").replace(/[۰-۹٠-٩]/g, (digit) => {
+        const fa = "۰۱۲۳۴۵۶۷۸۹", ar = "٠١٢٣٤٥٦٧٨٩";
+        const faIndex = fa.indexOf(digit), arIndex = ar.indexOf(digit);
+        return String(faIndex >= 0 ? faIndex : arIndex);
+      });
+      if (!/^[0-9]{6}$/.test(code)) return json({ error: "invalid_room_code", message: "کد اتاق باید شش رقم باشد." }, 400);
+
+      const now = new Date().toISOString();
+      const lookup = await dbRequest(
+        "th_voice_rooms?code_hash=eq." + await sha256(code) +
+        "&closed_at=is.null&expires_at=gt." + encodeURIComponent(now) +
+        "&select=id,channel_secret,guest_token_hash",
+      );
+      if (!lookup.ok) throw new Error("room_lookup_failed");
+      if (!Array.isArray(lookup.data) || lookup.data.length !== 1) {
+        return json({ error: "room_not_found", message: "کد اتاق پیدا نشد یا مهلت آن تمام شده است." }, 404);
+      }
+      const room = lookup.data[0] as { id: string; channel_secret: string; guest_token_hash: string | null };
+      if (room.guest_token_hash) return json({ error: "room_full", message: "این اتاق قبلاً توسط یک نفر دیگر پر شده است." }, 409);
+
+      const participantToken = randomHex(32);
+      const expiresAt = new Date(Date.now() + ACTIVE_TTL_MS).toISOString();
+      const updated = await dbRequest(
+        "th_voice_rooms?id=eq." + room.id + "&guest_token_hash=is.null&closed_at=is.null&expires_at=gt." + encodeURIComponent(now),
+        "PATCH",
+        { guest_token_hash: await sha256(participantToken), joined_at: now, expires_at: expiresAt },
+        "return=representation",
+      );
+      if (!updated.ok || !Array.isArray(updated.data) || updated.data.length !== 1) {
+        return json({ error: "room_already_joined", message: "این اتاق دیگر قابل پیوستن نیست." }, 409);
+      }
+      return json({
+        success: true,
+        room_id: room.id,
+        room_secret: room.channel_secret,
+        participant_token: participantToken,
+        role: "guest",
+        expires_at: expiresAt,
+      });
+    }
+
+    const roomId = String(body?.room_id ?? "");
+    const participantToken = String(body?.participant_token ?? "");
+    if (!isUuid(roomId) || !/^[0-9a-f]{64}$/i.test(participantToken)) {
+      return json({ error: "invalid_room_credentials" }, 400);
+    }
+
+    const lookup = await dbRequest("th_voice_rooms?id=eq." + roomId + "&select=id,host_token_hash,guest_token_hash,closed_at,expires_at");
+    if (!lookup.ok || !Array.isArray(lookup.data) || lookup.data.length !== 1) {
+      return json({ error: "room_not_found" }, 404);
+    }
+    const room = lookup.data[0] as {
+      id: string;
+      host_token_hash: string;
+      guest_token_hash: string | null;
+      closed_at: string | null;
+      expires_at: string;
+    };
+    const tokenHash = await sha256(participantToken);
+    if (tokenHash !== room.host_token_hash && tokenHash !== room.guest_token_hash) {
+      return json({ error: "invalid_room_credentials" }, 403);
+    }
+    if (room.closed_at) return json({ error: "room_closed" }, 410);
+
+    if (action === "heartbeat") {
+      const expiresAt = new Date(Date.now() + ACTIVE_TTL_MS).toISOString();
+      const updated = await dbRequest("th_voice_rooms?id=eq." + roomId + "&closed_at=is.null", "PATCH", { expires_at: expiresAt });
+      if (!updated.ok) throw new Error("room_heartbeat_failed");
+      return json({ success: true, expires_at: expiresAt });
+    }
+
+    const closedAt = new Date().toISOString();
+    const closed = await dbRequest("th_voice_rooms?id=eq." + roomId + "&closed_at=is.null", "PATCH", { closed_at: closedAt });
+    if (!closed.ok) throw new Error("room_close_failed");
+    return json({ success: true });
+  } catch (error) {
+    console.error("th-voice-room error:", error instanceof Error ? error.message : "unknown_error");
+    return json({ error: "voice_room_request_failed" }, 500);
+  }
+});

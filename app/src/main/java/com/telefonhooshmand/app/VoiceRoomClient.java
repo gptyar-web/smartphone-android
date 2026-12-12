@@ -1,0 +1,597 @@
+package com.telefonhooshmand.app;
+
+import android.content.Context;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+import org.json.JSONObject;
+import org.webrtc.AudioSource;
+import org.webrtc.AudioTrack;
+import org.webrtc.IceCandidate;
+import org.webrtc.MediaConstraints;
+import org.webrtc.PeerConnection;
+import org.webrtc.PeerConnectionFactory;
+import org.webrtc.SdpObserver;
+import org.webrtc.SessionDescription;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+public final class VoiceRoomClient {
+    private static final String SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
+    private static final String SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRqf6FWiIWQ_IdYj84nW";
+    private static final String FUNCTION_URL = SUPABASE_URL + "/functions/v1/th-voice-room";
+    private static final String REALTIME_URL = "wss://efibfevyiepkwpnobaro.supabase.co/realtime/v1/websocket";
+    private static boolean factoryInitialized;
+
+    public interface Listener {
+        void onRoomCreated(String code);
+        void onRoomJoined();
+        void onPeerReady();
+        void onCallConnected();
+        void onStatus(String message);
+        void onMicChanged(boolean enabled);
+        void onError(String message);
+        void onEnded();
+    }
+
+    private final Context appContext;
+    private final Listener listener;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private static final ExecutorService API_EXECUTOR = Executors.newCachedThreadPool();
+    private final OkHttpClient http = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build();
+
+    private WebSocket socket;
+    private PeerConnectionFactory factory;
+    private PeerConnection peer;
+    private AudioSource audioSource;
+    private AudioTrack localAudio;
+    private AudioManager audioManager;
+    private final List<IceCandidate> pendingIce = new ArrayList<>();
+    private String roomId = "";
+    private String roomCode = "";
+    private String roomSecret = "";
+    private String participantToken = "";
+    private String topic = "";
+    private String joinRef = "1";
+    private int nextRef = 1;
+    private boolean host;
+    private boolean channelJoined;
+    private boolean closed;
+    private boolean offerStarted;
+    private boolean remoteDescriptionSet;
+    private boolean receivedOffer;
+    private boolean micEnabled;
+    private boolean callConnected;
+
+    private final Runnable realtimeHeartbeat = new Runnable() {
+        @Override public void run() {
+            if (closed || socket == null || !channelJoined) return;
+            try {
+                JSONObject message = new JSONObject();
+                message.put("topic", "phoenix");
+                message.put("event", "heartbeat");
+                message.put("payload", new JSONObject());
+                message.put("ref", String.valueOf(++nextRef));
+                message.put("join_ref", JSONObject.NULL);
+                socket.send(message.toString());
+            } catch (Exception ignored) {}
+            main.postDelayed(this, 20000);
+        }
+    };
+
+    private final Runnable peerReadyRetry = new Runnable() {
+        @Override public void run() {
+            if (closed || host || !channelJoined || receivedOffer) return;
+            sendSignal("peer-ready", new JSONObject());
+            main.postDelayed(this, 1800);
+        }
+    };
+
+    private final Runnable roomHeartbeat = new Runnable() {
+        @Override public void run() {
+            if (closed || roomId.isEmpty() || participantToken.isEmpty()) return;
+            API_EXECUTOR.execute(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("action", "heartbeat");
+                    body.put("room_id", roomId);
+                    body.put("participant_token", participantToken);
+                    postFunction(body);
+                } catch (Exception ignored) {}
+            });
+            main.postDelayed(this, 60000);
+        }
+    };
+
+    public VoiceRoomClient(Context context, Listener listener) {
+        this.appContext = context.getApplicationContext();
+        this.listener = listener;
+    }
+
+    public void createRoom() {
+        if (closed) return;
+        notifyStatus("در حال ایجاد اتاق مکالمه...");
+        API_EXECUTOR.execute(() -> {
+            try {
+                JSONObject request = new JSONObject();
+                request.put("action", "create");
+                JSONObject result = postFunction(request);
+                if (closed) return;
+                roomId = result.getString("room_id");
+                roomCode = result.getString("code");
+                roomSecret = result.getString("room_secret");
+                participantToken = result.getString("participant_token");
+                host = true;
+                topic = "realtime:voice-" + roomSecret;
+                main.post(() -> listener.onRoomCreated(roomCode));
+                main.postDelayed(roomHeartbeat, 60000);
+                connectRealtime();
+            } catch (Exception e) {
+                notifyError(messageFor(e, "ساخت اتاق انجام نشد. اتصال اینترنت را بررسی کنید."));
+            }
+        });
+    }
+
+    public void joinRoom(String code) {
+        if (closed) return;
+        notifyStatus("در حال بررسی کد اتصال...");
+        API_EXECUTOR.execute(() -> {
+            try {
+                JSONObject request = new JSONObject();
+                request.put("action", "join");
+                request.put("code", code);
+                JSONObject result = postFunction(request);
+                if (closed) return;
+                roomId = result.getString("room_id");
+                roomSecret = result.getString("room_secret");
+                participantToken = result.getString("participant_token");
+                roomCode = code;
+                host = false;
+                topic = "realtime:voice-" + roomSecret;
+                main.postDelayed(roomHeartbeat, 60000);
+                connectRealtime();
+            } catch (Exception e) {
+                notifyError(messageFor(e, "ورود به اتاق انجام نشد. کد را بررسی کنید."));
+            }
+        });
+    }
+
+    private JSONObject postFunction(JSONObject body) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(FUNCTION_URL).openConnection();
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(12000);
+        connection.setReadTimeout(15000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("apikey", SUPABASE_KEY);
+        connection.setRequestProperty("Authorization", "Bearer " + SUPABASE_KEY);
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        connection.setRequestProperty("Accept", "application/json");
+        try (OutputStream output = connection.getOutputStream()) {
+            output.write(body.toString().getBytes("UTF-8"));
+        }
+        int status = connection.getResponseCode();
+        InputStream input = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+        String response = readAll(input);
+        connection.disconnect();
+        JSONObject parsed = response.isEmpty() ? new JSONObject() : new JSONObject(response);
+        if (status < 200 || status >= 300) {
+            String error = parsed.optString("message", parsed.optString("error", "خطای ارتباط با سرور"));
+            throw new IllegalStateException(error);
+        }
+        return parsed;
+    }
+
+    private String readAll(InputStream input) throws Exception {
+        if (input == null) return "";
+        try (InputStream stream = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
+            return new String(output.toByteArray(), "UTF-8");
+        }
+    }
+
+    private void connectRealtime() {
+        String url = REALTIME_URL + "?apikey=" + Uri.encode(SUPABASE_KEY) + "&vsn=1.0.0";
+        Request request = new Request.Builder().url(url).build();
+        socket = http.newWebSocket(request, new WebSocketListener() {
+            @Override public void onOpen(WebSocket webSocket, Response response) {
+                try {
+                    JSONObject config = new JSONObject();
+                    JSONObject broadcast = new JSONObject();
+                    broadcast.put("ack", false);
+                    broadcast.put("self", false);
+                    JSONObject presence = new JSONObject();
+                    presence.put("enabled", false);
+                    config.put("broadcast", broadcast);
+                    config.put("presence", presence);
+                    config.put("private", false);
+
+                    JSONObject payload = new JSONObject();
+                    payload.put("config", config);
+                    JSONObject join = new JSONObject();
+                    join.put("topic", topic);
+                    join.put("event", "phx_join");
+                    join.put("payload", payload);
+                    join.put("ref", joinRef);
+                    join.put("join_ref", joinRef);
+                    webSocket.send(join.toString());
+                    notifyStatus("در حال اتصال به اتاق...");
+                } catch (Exception e) {
+                    notifyError("آماده‌سازی ارتباط زنده ناموفق بود.");
+                }
+            }
+
+            @Override public void onMessage(WebSocket webSocket, String text) {
+                handleRealtimeMessage(text);
+            }
+
+            @Override public void onFailure(WebSocket webSocket, Throwable error, Response response) {
+                if (!closed) notifyError("ارتباط زنده قطع شد. اینترنت و اتصال به نقطه اتصال را بررسی کنید.");
+            }
+
+            @Override public void onClosed(WebSocket webSocket, int code, String reason) {
+                if (!closed) notifyStatus("ارتباط با اتاق بسته شد.");
+            }
+        });
+    }
+
+    private void handleRealtimeMessage(String raw) {
+        try {
+            JSONObject message = new JSONObject(raw);
+            String event = message.optString("event", "");
+            JSONObject payload = message.optJSONObject("payload");
+            if ("phx_reply".equals(event)) {
+                if (payload != null && "ok".equals(payload.optString("status"))) {
+                    channelJoined = true;
+                    main.removeCallbacks(realtimeHeartbeat);
+                    main.post(realtimeHeartbeat);
+                    if (host) {
+                        notifyStatus("اتاق ساخته شد؛ منتظر نفر دوم هستیم.");
+                    } else {
+                        notifyStatus("به اتاق متصل شدی؛ منتظر برقراری تماس...");
+                        main.post(() -> listener.onRoomJoined());
+                        main.removeCallbacks(peerReadyRetry);
+                        main.post(peerReadyRetry);
+                    }
+                } else if (payload != null && "error".equals(payload.optString("status"))) {
+                    notifyError("ورود به کانال مکالمه رد شد. دوباره تلاش کنید.");
+                }
+                return;
+            }
+            if (!"broadcast".equals(event) || payload == null) return;
+            String signalName = payload.optString("event", "");
+            JSONObject signal = payload.optJSONObject("payload");
+            if (signal == null) return;
+            handleSignal(signalName, signal);
+        } catch (Exception ignored) {}
+    }
+
+    private void handleSignal(String name, JSONObject signal) {
+        if ("peer-ready".equals(name) && host) {
+            if (!offerStarted) {
+                offerStarted = true;
+                main.post(() -> listener.onPeerReady());
+                createOffer();
+            }
+            return;
+        }
+        if ("offer".equals(name) && !host) {
+            receivedOffer = true;
+            main.removeCallbacks(peerReadyRetry);
+            ensurePeerConnection();
+            try {
+                SessionDescription offer = new SessionDescription(
+                        SessionDescription.Type.fromCanonicalForm(signal.getString("type")),
+                        signal.getString("sdp"));
+                peer.setRemoteDescription(new SimpleSdpObserver() {
+                    @Override public void onSetSuccess() {
+                        remoteDescriptionSet = true;
+                        flushPendingIce();
+                        createAnswer();
+                    }
+                    @Override public void onSetFailure(String error) {
+                        notifyError("دریافت اطلاعات تماس ناموفق بود.");
+                    }
+                }, offer);
+            } catch (Exception e) {
+                notifyError("اطلاعات تماس معتبر نیست.");
+            }
+            return;
+        }
+        if ("answer".equals(name) && host) {
+            try {
+                SessionDescription answer = new SessionDescription(
+                        SessionDescription.Type.fromCanonicalForm(signal.getString("type")),
+                        signal.getString("sdp"));
+                peer.setRemoteDescription(new SimpleSdpObserver() {
+                    @Override public void onSetSuccess() {
+                        remoteDescriptionSet = true;
+                        flushPendingIce();
+                    }
+                    @Override public void onSetFailure(String error) {
+                        notifyError("تأیید تماس ناموفق بود.");
+                    }
+                }, answer);
+            } catch (Exception e) {
+                notifyError("پاسخ تماس معتبر نیست.");
+            }
+            return;
+        }
+        if ("ice".equals(name)) {
+            try {
+                IceCandidate candidate = new IceCandidate(
+                        signal.optString("sdpMid", "audio"),
+                        signal.optInt("sdpMLineIndex", 0),
+                        signal.getString("sdp"));
+                if (peer != null && remoteDescriptionSet) peer.addIceCandidate(candidate);
+                else pendingIce.add(candidate);
+            } catch (Exception ignored) {}
+            return;
+        }
+        if ("hangup".equals(name)) {
+            closed = true;
+            main.removeCallbacks(peerReadyRetry);
+            main.removeCallbacks(realtimeHeartbeat);
+            main.removeCallbacks(roomHeartbeat);
+            main.post(() -> listener.onEnded());
+            disposeRtc();
+            closeSocket();
+        }
+    }
+
+    private void sendSignal(String name, JSONObject signal) {
+        if (closed || !channelJoined || socket == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("type", "broadcast");
+            payload.put("event", name);
+            payload.put("payload", signal);
+            JSONObject message = new JSONObject();
+            message.put("topic", topic);
+            message.put("event", "broadcast");
+            message.put("payload", payload);
+            message.put("ref", String.valueOf(++nextRef));
+            message.put("join_ref", joinRef);
+            socket.send(message.toString());
+        } catch (Exception ignored) {}
+    }
+
+    private void ensurePeerConnection() {
+        if (peer != null) return;
+        try {
+            synchronized (VoiceRoomClient.class) {
+                if (!factoryInitialized) {
+                    PeerConnectionFactory.initialize(
+                            PeerConnectionFactory.InitializationOptions.builder(appContext)
+                                    .createInitializationOptions());
+                    factoryInitialized = true;
+                }
+            }
+            factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+            audioSource = factory.createAudioSource(new MediaConstraints());
+            localAudio = factory.createAudioTrack("TH_AUDIO_TRACK", audioSource);
+            localAudio.setEnabled(micEnabled);
+
+            List<PeerConnection.IceServer> iceServers = new ArrayList<>();
+            iceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            iceServers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
+            PeerConnection.RTCConfiguration configuration = new PeerConnection.RTCConfiguration(iceServers);
+            configuration.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+            peer = factory.createPeerConnection(configuration, new PeerConnection.Observer() {
+                @Override public void onSignalingChange(PeerConnection.SignalingState state) {}
+                @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
+                    if (state == PeerConnection.IceConnectionState.CONNECTED ||
+                            state == PeerConnection.IceConnectionState.COMPLETED) {
+                        if (!callConnected) {
+                            callConnected = true;
+                            main.post(() -> listener.onCallConnected());
+                        }
+                    } else if (state == PeerConnection.IceConnectionState.FAILED) {
+                        notifyError("اتصال مستقیم برقرار نشد. هر دو گوشی را به یک نقطه اتصال متصل کنید.");
+                    } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                        notifyStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
+                    }
+                }
+                @Override public void onIceConnectionReceivingChange(boolean receiving) {}
+                @Override public void onIceGatheringChange(PeerConnection.IceGatheringState state) {}
+                @Override public void onIceCandidate(IceCandidate candidate) {
+                    try {
+                        JSONObject data = new JSONObject();
+                        data.put("sdpMid", candidate.sdpMid);
+                        data.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                        data.put("sdp", candidate.sdp);
+                        sendSignal("ice", data);
+                    } catch (Exception ignored) {}
+                }
+                @Override public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
+                @Override public void onAddStream(org.webrtc.MediaStream stream) {}
+                @Override public void onRemoveStream(org.webrtc.MediaStream stream) {}
+                @Override public void onDataChannel(org.webrtc.DataChannel channel) {}
+                @Override public void onRenegotiationNeeded() {}
+                @Override public void onAddTrack(org.webrtc.RtpReceiver receiver, org.webrtc.MediaStream[] streams) {}
+            });
+            if (peer == null) throw new IllegalStateException("peer_connection_create_failed");
+            peer.addTrack(localAudio, Collections.singletonList("TH_AUDIO_STREAM"));
+            audioManager = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager != null) {
+                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                audioManager.setSpeakerphoneOn(true);
+            }
+        } catch (Exception e) {
+            notifyError("راه‌اندازی صدای زنده ناموفق بود. مجوز میکروفون و سازگاری دستگاه را بررسی کنید.");
+        }
+    }
+
+    private void createOffer() {
+        ensurePeerConnection();
+        if (peer == null) return;
+        peer.createOffer(new SimpleSdpObserver() {
+            @Override public void onCreateSuccess(SessionDescription description) {
+                peer.setLocalDescription(new SimpleSdpObserver() {
+                    @Override public void onSetSuccess() {
+                        try {
+                            JSONObject data = new JSONObject();
+                            data.put("type", description.type.canonicalForm());
+                            data.put("sdp", description.description);
+                            sendSignal("offer", data);
+                            notifyStatus("در حال برقراری ارتباط صوتی...");
+                        } catch (Exception e) {
+                            notifyError("ارسال درخواست تماس ناموفق بود.");
+                        }
+                    }
+                    @Override public void onSetFailure(String error) {
+                        notifyError("آماده‌سازی تماس ناموفق بود.");
+                    }
+                }, description);
+            }
+            @Override public void onCreateFailure(String error) {
+                notifyError("ساخت درخواست تماس ناموفق بود.");
+            }
+        }, new MediaConstraints());
+    }
+
+    private void createAnswer() {
+        if (peer == null) return;
+        peer.createAnswer(new SimpleSdpObserver() {
+            @Override public void onCreateSuccess(SessionDescription description) {
+                peer.setLocalDescription(new SimpleSdpObserver() {
+                    @Override public void onSetSuccess() {
+                        try {
+                            JSONObject data = new JSONObject();
+                            data.put("type", description.type.canonicalForm());
+                            data.put("sdp", description.description);
+                            sendSignal("answer", data);
+                            notifyStatus("در حال تکمیل تماس صوتی...");
+                        } catch (Exception e) {
+                            notifyError("ارسال پاسخ تماس ناموفق بود.");
+                        }
+                    }
+                    @Override public void onSetFailure(String error) {
+                        notifyError("آماده‌سازی پاسخ تماس ناموفق بود.");
+                    }
+                }, description);
+            }
+            @Override public void onCreateFailure(String error) {
+                notifyError("ساخت پاسخ تماس ناموفق بود.");
+            }
+        }, new MediaConstraints());
+    }
+
+    private void flushPendingIce() {
+        if (peer == null || !remoteDescriptionSet) return;
+        for (IceCandidate candidate : new ArrayList<>(pendingIce)) peer.addIceCandidate(candidate);
+        pendingIce.clear();
+    }
+
+    public void setMicEnabled(boolean enabled) {
+        micEnabled = enabled;
+        if (localAudio != null) localAudio.setEnabled(enabled);
+        main.post(() -> listener.onMicChanged(enabled));
+    }
+
+    public boolean isMicEnabled() { return micEnabled; }
+    public String getRoomCode() { return roomCode; }
+
+    public void leave() {
+        if (closed) return;
+        sendSignal("hangup", new JSONObject());
+        closed = true;
+        main.removeCallbacks(realtimeHeartbeat);
+        main.removeCallbacks(peerReadyRetry);
+        main.removeCallbacks(roomHeartbeat);
+        closeSocket();
+        disposeRtc();
+        if (!roomId.isEmpty() && !participantToken.isEmpty()) {
+            API_EXECUTOR.execute(() -> {
+                try {
+                    JSONObject request = new JSONObject();
+                    request.put("action", "leave");
+                    request.put("room_id", roomId);
+                    request.put("participant_token", participantToken);
+                    postFunction(request);
+                } catch (Exception ignored) {}
+            });
+        }
+    }
+
+    private void closeSocket() {
+        main.removeCallbacks(realtimeHeartbeat);
+        WebSocket active = socket;
+        socket = null;
+        channelJoined = false;
+        if (active != null) {
+            try { active.close(1000, "voice room closed"); } catch (Exception ignored) {}
+        }
+    }
+
+    private void disposeRtc() {
+        micEnabled = false;
+        callConnected = false;
+        remoteDescriptionSet = false;
+        pendingIce.clear();
+        try { if (peer != null) { peer.close(); peer.dispose(); } } catch (Exception ignored) {}
+        peer = null;
+        try { if (localAudio != null) localAudio.dispose(); } catch (Exception ignored) {}
+        localAudio = null;
+        try { if (audioSource != null) audioSource.dispose(); } catch (Exception ignored) {}
+        audioSource = null;
+        try { if (factory != null) factory.dispose(); } catch (Exception ignored) {}
+        factory = null;
+        try {
+            if (audioManager != null) {
+                audioManager.setSpeakerphoneOn(false);
+                audioManager.setMode(AudioManager.MODE_NORMAL);
+            }
+        } catch (Exception ignored) {}
+        audioManager = null;
+    }
+
+    private void notifyStatus(String message) {
+        main.post(() -> { if (!closed) listener.onStatus(message); });
+    }
+
+    private void notifyError(String message) {
+        main.post(() -> { if (!closed) listener.onError(message); });
+    }
+
+    private String messageFor(Exception error, String fallback) {
+        String message = error.getMessage();
+        if (message == null || message.trim().isEmpty()) return fallback;
+        if (message.contains("room_not_found")) return "کد اتاق پیدا نشد یا مهلت آن تمام شده است.";
+        if (message.contains("room_full") || message.contains("room_already_joined")) return "این اتاق قبلاً پر شده است.";
+        if (message.contains("too_many_attempts")) return "تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید.";
+        if (message.contains("invalid_room_code")) return "کد اتصال باید شش رقم باشد.";
+        if (message.contains("Failed to connect") || message.contains("timeout")) return "اتصال اینترنت برقرار نیست.";
+        return fallback + " (" + message + ")";
+    }
+
+    private abstract static class SimpleSdpObserver implements SdpObserver {
+        @Override public void onCreateSuccess(SessionDescription description) {}
+        @Override public void onSetSuccess() {}
+        @Override public void onCreateFailure(String error) {}
+        @Override public void onSetFailure(String error) {}
+    }
+}
