@@ -69,6 +69,12 @@ do $$ declare result jsonb; tid uuid; begin
  tid:=(result->'ticket'->>'id')::uuid;
  result:=public.th_support_reply_atomic('00000000-0000-4000-8000-000000000005',repeat('b',64),tid,'Unauthorized');
  if result->>'error'<>'ticket_not_found' then raise exception 'FAIL support ownership'; end if;
+ if jsonb_array_length(public.th_support_list_page('00000000-0000-4000-8000-000000000004',repeat('a',64),0,1,false)->'tickets')<>1 then raise exception 'FAIL ticket pagination'; end if;
+ if jsonb_array_length(public.th_support_list_page('00000000-0000-4000-8000-000000000004',repeat('b',64),0,1,false)->'tickets')<>0 then raise exception 'FAIL ticket pagination ownership'; end if;
+ result:=public.th_support_message_page('00000000-0000-4000-8000-000000000004',repeat('a',64),tid,0,1);
+ if jsonb_array_length(result->'ticket'->'messages')<>1 then raise exception 'FAIL message pagination'; end if;
+ result:=public.th_support_message_page('00000000-0000-4000-8000-000000000004',repeat('b',64),tid,0,1);
+ if result->>'error'<>'ticket_not_found' then raise exception 'FAIL message pagination ownership'; end if;
  update public.th_app_settings set support_enabled=false where id=1;
  result:=public.th_support_create_atomic('00000000-0000-4000-8000-000000000004',repeat('a',64),'Disabled','Test');
  if result->>'error'<>'support_unavailable' then raise exception 'FAIL support disabled'; end if;
@@ -98,5 +104,41 @@ do $$ declare n integer; begin
  if n<>1 then raise exception 'FAIL owner could not delete unpublished synthetic object'; end if;
 end; $$;
 reset role;
+set local role anon;
+select set_config('request.jwt.claims','{"role":"anon"}',true);
+do $$ begin
+  begin
+    perform * from public.th_voice_rooms;
+    raise exception 'FAIL anon can read rooms';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.th_voice_room_take_rate_limit(repeat('c',64),'join',2,60);
+    raise exception 'FAIL anon can invoke voice quota';
+  exception when insufficient_privilege then null; end;
+end; $$;
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+do $$ declare rid uuid; n integer; begin
+ if not public.th_voice_room_take_rate_limit(repeat('c',64),'join',2,60) then raise exception 'FAIL first voice quota'; end if;
+ if not public.th_voice_room_take_rate_limit(repeat('c',64),'join',2,60) then raise exception 'FAIL second voice quota'; end if;
+ if public.th_voice_room_take_rate_limit(repeat('c',64),'join',2,60) then raise exception 'FAIL third voice quota'; end if;
+ insert into public.th_voice_rooms(code_hash,channel_secret,host_token_hash)
+ values(repeat('d',64),repeat('e',64),repeat('f',64)) returning id into rid;
+ update public.th_voice_rooms set guest_token_hash=repeat('a',64),joined_at=now()
+ where id=rid and guest_token_hash is null and closed_at is null and expires_at>now();
+ get diagnostics n=row_count;
+ if n<>1 then raise exception 'FAIL first guest'; end if;
+ update public.th_voice_rooms set guest_token_hash=repeat('b',64)
+ where id=rid and guest_token_hash is null and closed_at is null and expires_at>now();
+ get diagnostics n=row_count;
+ if n<>0 then raise exception 'FAIL third participant'; end if;
+ update public.th_voice_rooms set expires_at=now()-interval '1 second' where id=rid;
+ update public.th_voice_rooms set expires_at=now()+interval '10 minutes'
+ where id=rid and closed_at is null and expires_at>now();
+ get diagnostics n=row_count;
+ if n<>0 then raise exception 'FAIL expired room resurrected'; end if;
+end; $$;
+reset role;
 rollback;
-\echo 'PASS: RLS, audit timestamp, release isolation/idempotency, quotas, support ownership and last-owner guard'
+\echo 'PASS: RLS, audit timestamp, release isolation/idempotency, quotas, support pagination/ownership, voice room lifecycle and last-owner guard'
