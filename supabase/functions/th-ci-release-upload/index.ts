@@ -50,10 +50,19 @@ Deno.serve(async (req: Request) => {
       return json({ error: "github_workflow_not_authorized" }, 403);
     }
 
+    const mode = req.headers.get("x-th-release-mode") ?? "publish";
+    const sourceCommit = String(payload.sha ?? "").toLowerCase();
+    const certificate = (req.headers.get("x-th-apk-cert-sha256") ?? "").trim().toLowerCase();
+    const expectedCertificate = (Deno.env.get("TH_RELEASE_CERT_SHA256") ?? "").trim().toLowerCase();
+    if (!["stage","publish"].includes(mode) || !/^[0-9a-f]{40}$/.test(sourceCommit)
+      || !/^[0-9a-f]{64}$/.test(certificate) || certificate !== expectedCertificate) {
+      return json({error:"verified_signing_identity_required"},403);
+    }
     const versionName = (req.headers.get("x-th-version-name") ?? "").trim();
     const versionCode = Number(req.headers.get("x-th-version-code") ?? "0");
     const policy = (req.headers.get("x-th-update-policy") ?? "optional").trim();
     const notesEncoded = req.headers.get("x-th-release-notes-base64") ?? "";
+    if(notesEncoded.length>30000)return json({error:"release_notes_too_long"},400);
     const notes = notesEncoded ? decodeBase64Utf8(notesEncoded) : "";
     const minSupportedCode = Number(req.headers.get("x-th-min-supported-version-code") ?? "1");
     const declaredSha256 = (req.headers.get("x-th-apk-sha256") ?? "").trim().toLowerCase();
@@ -136,24 +145,9 @@ Deno.serve(async (req: Request) => {
       return await sha256(new Uint8Array(await data.arrayBuffer()));
     }
 
-    if (existingRelease) {
-      if (!existingRelease.is_published || existingRelease.channel !== "stable" ||
-          existingRelease.version_name !== versionName || !existingRelease.apk_object_path ||
-          (existingRelease.apk_sha256 && existingRelease.apk_sha256 !== apkSha256) ||
-          await storedHash(existingRelease.apk_object_path) !== apkSha256) {
-        return json({ error: "version_code_already_used" }, 409);
-      }
-      return json({
-        success: true,
-        already_published: true,
-        release_id: existingRelease.id,
-        version_name: versionName,
-        version_code: versionCode,
-        update_policy: existingRelease.update_policy,
-        apk_object_path: existingRelease.apk_object_path,
-        apk_sha256: apkSha256,
-        size_bytes: bytes.length,
-      });
+    if(existingRelease && (existingRelease.version_name!==versionName || existingRelease.apk_sha256!==apkSha256
+      || existingRelease.apk_object_path!==objectPath || await storedHash(objectPath)!==apkSha256)) {
+      return json({error:"version_code_already_used"},409);
     }
 
     const { error: uploadError } = await admin.storage.from(BUCKET).upload(objectPath, bytes, {
@@ -165,16 +159,15 @@ Deno.serve(async (req: Request) => {
       return json({ error: "apk_storage_conflict_or_upload_failed" }, 409);
     }
 
-    // The new RPC stores the server-computed digest and release row atomically.
-    // Failed attempts are not allowed to delete objects another release may reference.
-    const { data: releaseId, error: publishError } = await admin.rpc("th_publish_release_from_ci_v2", {
-      p_version_name: versionName,
-      p_version_code: versionCode,
-      p_release_notes: notes,
-      p_update_policy: policy,
-      p_apk_object_path: objectPath,
-      p_min_supported_version_code: minSupportedCode,
-      p_apk_sha256: apkSha256,
+    // Only the authorized workflow can register an attestation; SHA-256 is server-computed.
+    const {error:registerError}=await admin.rpc("th_register_verified_release_artifact",{
+      p_version_name:versionName,p_version_code:versionCode,p_path:objectPath,
+      p_hash:apkSha256,p_cert:certificate,p_commit:sourceCommit
+    });
+    if(registerError)throw registerError;
+    if(mode==="stage")return json({success:true,staged:true,version_code:versionCode,apk_sha256:apkSha256,apk_object_path:objectPath});
+    const { data: releaseId, error: publishError } = await admin.rpc("th_publish_verified_release", {
+      p_code:versionCode,p_hash:apkSha256,p_notes:notes,p_policy:policy,p_min:minSupportedCode,p_channel:"stable",p_rollout:100
     });
     if (publishError || !releaseId) {
       throw publishError ?? new Error("release_id_not_returned");
@@ -191,7 +184,7 @@ Deno.serve(async (req: Request) => {
       size_bytes: bytes.length,
     });
   } catch (error) {
-    console.error("th-ci-release-upload error:", error);
+    console.error("th-ci-release-upload error:", error instanceof Error ? error.name : "backend_error");
     return json({ error: "release_upload_failed" }, 500);
   }
 });
