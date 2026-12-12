@@ -60,7 +60,7 @@ public final class VoiceRoomClient {
     private final Context appContext;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private static final ExecutorService API_EXECUTOR = Executors.newCachedThreadPool();
+    private static final ExecutorService API_EXECUTOR = Executors.newFixedThreadPool(3);
     private final OkHttpClient http = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -97,7 +97,7 @@ public final class VoiceRoomClient {
     private int nextRef = 1;
     private boolean host;
     private boolean channelJoined;
-    private boolean closed;
+    private volatile boolean closed;
     private boolean offerStarted;
     private boolean remoteDescriptionSet;
     private boolean receivedOffer;
@@ -157,7 +157,7 @@ public final class VoiceRoomClient {
                 JSONObject request = new JSONObject();
                 request.put("action", "create");
                 JSONObject result = postFunction(request);
-                if (closed) return;
+                if (closed) { releaseAbandonedRoom(result); return; }
                 roomId = result.getString("room_id");
                 roomCode = result.getString("code");
                 roomSecret = result.getString("room_secret");
@@ -165,7 +165,8 @@ public final class VoiceRoomClient {
                 host = true;
                 fetchIceServers();
                 topic = "realtime:voice-" + roomSecret;
-                main.post(() -> listener.onRoomCreated(roomCode));
+                if (closed) { releaseAbandonedRoom(result); return; }
+                main.post(() -> { if (!closed) listener.onRoomCreated(roomCode); });
                 main.postDelayed(roomHeartbeat, 60000);
                 connectRealtime();
             } catch (Exception e) {
@@ -183,7 +184,7 @@ public final class VoiceRoomClient {
                 request.put("action", "join");
                 request.put("code", code);
                 JSONObject result = postFunction(request);
-                if (closed) return;
+                if (closed) { releaseAbandonedRoom(result); return; }
                 roomId = result.getString("room_id");
                 roomSecret = result.getString("room_secret");
                 participantToken = result.getString("participant_token");
@@ -191,12 +192,23 @@ public final class VoiceRoomClient {
                 host = false;
                 fetchIceServers();
                 topic = "realtime:voice-" + roomSecret;
+                if (closed) { releaseAbandonedRoom(result); return; }
                 main.postDelayed(roomHeartbeat, 60000);
                 connectRealtime();
             } catch (Exception e) {
                 notifyError(messageFor(e, "ورود به اتاق انجام نشد. کد را بررسی کنید."));
             }
         });
+    }
+
+    private void releaseAbandonedRoom(JSONObject result) {
+        try {
+            JSONObject request = new JSONObject();
+            request.put("action","leave");
+            request.put("room_id",result.getString("room_id"));
+            request.put("participant_token",result.getString("participant_token"));
+            postFunction(request);
+        } catch (Exception ignored) { /* Server expiry is the final cleanup fallback. */ }
     }
 
     private JSONObject postFunction(JSONObject body) throws Exception {
@@ -228,7 +240,10 @@ public final class VoiceRoomClient {
         try (InputStream stream = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
             int count;
-            while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
+            while ((count = stream.read(buffer)) != -1) {
+                if(output.size()+count>262144)throw new IllegalStateException("Response too large");
+                output.write(buffer, 0, count);
+            }
             return new String(output.toByteArray(), "UTF-8");
         }
     }
@@ -283,10 +298,12 @@ public final class VoiceRoomClient {
     }
 
     private void connectRealtime() {
+        if(closed)return;
         String url = REALTIME_URL + "?apikey=" + Uri.encode(SUPABASE_KEY) + "&vsn=1.0.0";
         Request request = new Request.Builder().url(url).build();
         socket = http.newWebSocket(request, new WebSocketListener() {
             @Override public void onOpen(WebSocket webSocket, Response response) {
+                if(closed){webSocket.close(1000,"room closed");return;}
                 try {
                     JSONObject config = new JSONObject();
                     JSONObject broadcast = new JSONObject();
@@ -314,7 +331,7 @@ public final class VoiceRoomClient {
             }
 
             @Override public void onMessage(WebSocket webSocket, String text) {
-                handleRealtimeMessage(text);
+                if(!closed && text.length()<=131072) main.post(() -> { if(!closed)handleRealtimeMessage(text); });
             }
 
             @Override public void onFailure(WebSocket webSocket, Throwable error, Response response) {
@@ -333,6 +350,7 @@ public final class VoiceRoomClient {
             String event = message.optString("event", "");
             JSONObject payload = message.optJSONObject("payload");
             if ("phx_reply".equals(event)) {
+                if (!topic.equals(message.optString("topic")) || !joinRef.equals(message.optString("ref")) || channelJoined) return;
                 if (payload != null && "ok".equals(payload.optString("status"))) {
                     channelJoined = true;
                     main.removeCallbacks(realtimeHeartbeat);
@@ -350,7 +368,7 @@ public final class VoiceRoomClient {
                 }
                 return;
             }
-            if (!"broadcast".equals(event) || payload == null) return;
+            if (!channelJoined || !topic.equals(message.optString("topic")) || !"broadcast".equals(event) || payload == null) return;
             String signalName = payload.optString("event", "");
             JSONObject signal = payload.optJSONObject("payload");
             if (signal == null) return;
@@ -359,6 +377,7 @@ public final class VoiceRoomClient {
     }
 
     private void handleSignal(String name, JSONObject signal) {
+        if(closed)return;
         if ("peer-ready".equals(name) && host) {
             if (!offerStarted) {
                 offerStarted = true;
@@ -367,7 +386,8 @@ public final class VoiceRoomClient {
             }
             return;
         }
-        if ("offer".equals(name) && !host) {
+        if ("offer".equals(name) && !host && !receivedOffer) {
+            if(!"offer".equals(signal.optString("type"))||signal.optString("sdp").length()<1||signal.optString("sdp").length()>65536)return;
             receivedOffer = true;
             main.removeCallbacks(peerReadyRetry);
             ensurePeerConnection();
@@ -390,7 +410,8 @@ public final class VoiceRoomClient {
             }
             return;
         }
-        if ("answer".equals(name) && host) {
+        if ("answer".equals(name) && host && offerStarted && !remoteDescriptionSet && peer!=null) {
+            if(!"answer".equals(signal.optString("type"))||signal.optString("sdp").length()<1||signal.optString("sdp").length()>65536)return;
             try {
                 SessionDescription answer = new SessionDescription(
                         SessionDescription.Type.fromCanonicalForm(signal.getString("type")),
@@ -410,13 +431,14 @@ public final class VoiceRoomClient {
             return;
         }
         if ("ice".equals(name)) {
+            if(signal.optString("sdp").isEmpty()||signal.optString("sdp").length()>4096||signal.optInt("sdpMLineIndex",-1)<0||signal.optInt("sdpMLineIndex",-1)>32)return;
             try {
                 IceCandidate candidate = new IceCandidate(
                         signal.optString("sdpMid", "audio"),
                         signal.optInt("sdpMLineIndex", 0),
                         signal.getString("sdp"));
                 if (peer != null && remoteDescriptionSet) peer.addIceCandidate(candidate);
-                else pendingIce.add(candidate);
+                else if(pendingIce.size()<256)pendingIce.add(candidate);
             } catch (Exception ignored) {}
             return;
         }
@@ -480,7 +502,7 @@ public final class VoiceRoomClient {
                             state == PeerConnection.IceConnectionState.COMPLETED) {
                         if (!callConnected) {
                             callConnected = true;
-                            main.post(() -> listener.onCallConnected());
+                            main.post(() -> { if(!closed)listener.onCallConnected(); });
                         }
                     } else if (state == PeerConnection.IceConnectionState.FAILED) {
                         notifyError("ارتباط صوتی برقرار نشد؛ اینترنت یا دسترسی شبکه به سرور واسط TURN را بررسی کنید.");
@@ -691,7 +713,7 @@ public final class VoiceRoomClient {
     public void setMicEnabled(boolean enabled) {
         micEnabled = enabled;
         if (localAudio != null) localAudio.setEnabled(enabled);
-        main.post(() -> listener.onMicChanged(enabled));
+        main.post(() -> { if(!closed)listener.onMicChanged(enabled); });
     }
 
     public boolean isMicEnabled() { return micEnabled; }
