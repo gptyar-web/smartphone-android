@@ -165,7 +165,7 @@
     const $ = (id) => document.getElementById(id);
     const state = {
       digits: "", busy: false, channel: null, channelJoined: false,
-      credentials: null, peer: null, audioSender: null, localStream: null,
+      credentials: null, peer: null, audioSender: null, localStream: null, iceServers: null,
       remoteDescriptionSet: false, pendingIce: [], offerReceived: false,
       micEnabled: false, readyTimer: null, heartbeatTimer: null, ending: false
     };
@@ -309,6 +309,18 @@
           participant_token: result.participant_token,
           room_secret: result.room_secret
         };
+        try {
+          const iceResult = await roomRequest({
+            action: "ice",
+            room_id: state.credentials.room_id,
+            participant_token: state.credentials.participant_token
+          });
+          state.iceServers = Array.isArray(iceResult.ice_servers) && iceResult.ice_servers.length
+            ? iceResult.ice_servers
+            : null;
+        } catch (_) {
+          state.iceServers = null;
+        }
 
         state.channel = supabase.channel("voice-" + result.room_secret, {
           config: {
@@ -349,19 +361,31 @@
     function ensurePeerConnection() {
       if (state.peer) return state.peer;
       const peer = new RTCPeerConnection({
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" }
-        ]
+        iceServers: state.iceServers && state.iceServers.length
+          ? state.iceServers
+          : [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:stun1.l.google.com:19302" }
+            ],
+        iceCandidatePoolSize: 2
       });
       const transceiver = peer.addTransceiver("audio", { direction: "sendrecv" });
       state.audioSender = transceiver.sender;
       peer.ontrack = event => {
+        const audio = $("remoteAudio");
+        event.track.enabled = true;
+        audio.autoplay = true;
+        audio.playsInline = true;
+        audio.muted = false;
+        audio.volume = 1;
         const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
-        $("remoteAudio").srcObject = stream;
-        $("remoteAudio").play().then(() => { $("audioUnlock").hidden = true; }).catch(() => {
+        audio.srcObject = stream;
+        audio.play().then(() => {
+          $("audioUnlock").hidden = true;
+          setCallStatus("صدای طرف مقابل دریافت شد.");
+        }).catch(() => {
           $("audioUnlock").hidden = false;
-          setCallStatus("برای شنیدن صدای میزبان، دکمه فعال‌کردن صدای دریافتی را بزنید.");
+          setCallStatus("برای شنیدن صدای طرف مقابل، دکمه فعال‌کردن صدای دریافتی را بزنید.");
         });
       };
       peer.onicecandidate = event => {
@@ -382,7 +406,7 @@
         } else if (status === "disconnected") {
           setCallStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
         } else if (status === "failed") {
-          setCallStatus("ارتباط مستقیم برقرار نشد. این نسخه هنوز سرور TURN ندارد.");
+          setCallStatus("ارتباط صوتی برقرار نشد؛ در حال تلاش با مسیر واسط TURN هستیم.");
         }
       };
       peer.onconnectionstatechange = () => {
@@ -516,6 +540,7 @@
       state.peer = null;
       state.audioSender = null;
       state.localStream = null;
+      state.iceServers = null;
       state.remoteDescriptionSet = false;
       state.pendingIce = [];
       state.offerReceived = false;
