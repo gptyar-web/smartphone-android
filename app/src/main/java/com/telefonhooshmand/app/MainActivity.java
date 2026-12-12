@@ -424,6 +424,8 @@ public class MainActivity extends Activity {
                 button.setOnClickListener(v -> onKeyPressed(k));
                 button.setOnLongClickListener(v -> {
                     if ("⌫".equals(k)) { enteredNumber.setLength(0); refreshNumber(); return true; }
+                    if ("0".equals(k)) { onKeyPressed("+"); return true; }
+                    if ("*".equals(k)) { onKeyPressed("#"); return true; }
                     return false;
                 });
             }
@@ -434,8 +436,10 @@ public class MainActivity extends Activity {
         actions.setGravity(Gravity.CENTER);
         TextView call = actionButton("تماس عادی", true, this::dialEnteredNumber);
         actions.addView(call, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        TextView command = actionButton("اجرای فرمان", false, this::executeEnteredCommand);
+        actions.addView(command, new LinearLayout.LayoutParams(0, dp(48), 1f));
         TextView clear = actionButton("پاک‌کردن", false, () -> { enteredNumber.setLength(0); refreshNumber(); });
-        LinearLayout.LayoutParams clearP = new LinearLayout.LayoutParams(dp(112), dp(48));
+        LinearLayout.LayoutParams clearP = new LinearLayout.LayoutParams(0, dp(48), 1f);
         clearP.rightMargin = dp(8);
         actions.addView(clear, clearP);
         LinearLayout.LayoutParams actionP = new LinearLayout.LayoutParams(-1, dp(52));
@@ -449,7 +453,8 @@ public class MainActivity extends Activity {
             refreshNumber();
             return;
         }
-        if (!key.matches("[0-9*#]")) return;
+        key = asciiDigits(key);
+        if (!key.matches("[0-9*#+]") || ("+".equals(key) && enteredNumber.length() != 0)) return;
         enteredNumber.append(key);
         refreshNumber();
         if (prefs.getBoolean("vibration", true)) {
@@ -467,7 +472,27 @@ public class MainActivity extends Activity {
                 toneGenerator.startTone(ToneGenerator.TONE_DTMF_0 + (key.charAt(0) >= '0' && key.charAt(0) <= '9' ? key.charAt(0) - '0' : 0), 65);
             } catch (Exception ignored) {}
         }
-        String value = enteredNumber.toString();
+    }
+
+    private boolean isEmergencyNumber(String number) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.telephony.TelephonyManager tm = getSystemService(android.telephony.TelephonyManager.class);
+                if (tm != null && tm.isEmergencyNumber(number)) return true;
+            }
+        } catch (RuntimeException ignored) { /* Fall back to the legacy platform detector. */ }
+        return android.telephony.PhoneNumberUtils.isEmergencyNumber(number);
+    }
+
+    private void executeEnteredCommand() {
+        String value = asciiDigits(enteredNumber.toString()).trim();
+        if (value.isEmpty()) { toast("ابتدا کد فرمان را وارد کنید."); return; }
+        // A bare emergency number always opens the system dialer. An explicit * prefix
+        // disambiguates legacy numeric commands that overlap emergency numbers.
+        if (isEmergencyNumber(value)) { dialEnteredNumber(); return; }
+        if (value.matches("\\*[0-9]+") && isEmergencyNumber(value.substring(1))) {
+            value = value.substring(1);
+        }
         if ("1395".equals(value)) {
             addHistory(value, "ورود به مکالمه بی‌سیم");
             enteredNumber.setLength(0);
@@ -585,7 +610,7 @@ public class MainActivity extends Activity {
         addHeader(root, "راهنمای کدهای دستوری");
         ScrollView sc = scroll(root);
         LinearLayout list = column(sc);
-        addText(list, "با واردکردن کامل هر کد، فرمان مربوط به آن بلافاصله اجرا می‌شود. برای دیدن کدهای اختصاصی، اتصال اینترنت لازم است.", 11, muted(), false);
+        addText(list, "پس از واردکردن کد، دکمه اجرای فرمان را بزنید. شماره اضطراری بدون پیشوند به شماره‌گیر سیستم منتقل می‌شود؛ برای اجرای فرمانی که با شماره اضطراری مشترک است، ابتدا * را وارد کنید. نگه‌داشتن ۰ برای + و * برای # است. برای دیدن کدهای اختصاصی، اتصال اینترنت لازم است.", 11, muted(), false);
         addGap(list, 8);
         ArrayList<String> shown = new ArrayList<>();
         for (int i = 0; i < shortcuts.length(); i++) {
@@ -738,6 +763,7 @@ public class MainActivity extends Activity {
                 intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MAPS);
                 action = "اجرای برنامه نقشه"; break;
             default:
+                toast("کد فرمان شناخته نشد.");
                 return;
         }
         addHistory(code, action);
