@@ -83,11 +83,18 @@ end; $$;
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal2"}',true);
-do $$ declare n integer; begin
+-- Synthetic metadata only, within a rolled-back local test transaction. This
+-- session-local switch permits checking RLS independently of the Storage API's
+-- direct-SQL-delete guard; never set it in an operational migration.
+set local storage.allow_delete_query = 'true';
+do $ declare n integer; begin
  delete from storage.objects where bucket_id='telefon-hooshmand-apks' and name='releases/903/test.apk';
  get diagnostics n = row_count;
  if n<>0 then raise exception 'FAIL published APK deleted'; end if;
-end; $$;
+ delete from storage.objects where bucket_id='telefon-hooshmand-apks' and name='releases/902/test.apk';
+ get diagnostics n = row_count;
+ if n<>1 then raise exception 'FAIL owner could not delete unpublished synthetic object'; end if;
+end; $;
 reset role;
 rollback;
 \echo 'PASS: RLS, audit timestamp, release isolation/idempotency, quotas, support ownership and last-owner guard'
