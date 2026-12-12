@@ -281,6 +281,11 @@
           <button id="loginBtn" class="btn" type="submit" style="width:100%;margin-top:4px">ورود به پنل <span>←</span></button>
           <div id="loginMsg" class="notice hidden" role="status"></div>
         </form>
+        <details id="recoveryRequest" class="bootstrap-box"><summary>فراموشی رمز عبور</summary>
+          <form id="recoveryRequestForm" class="login-form"><div class="field"><label for="recoveryEmail">ایمیل واقعی حساب مدیر</label><input id="recoveryEmail" type="email" class="control" autocomplete="email" required></div>
+          <button class="btn secondary" type="submit">ارسال پیوند بازیابی</button><div id="recoveryMsg" class="notice hidden" role="status"></div></form>
+        </details>
+        <form id="recoveryPasswordForm" class="login-form hidden"><div class="field"><label for="recoveryPassword">رمز جدید (حداقل ۱۴ نویسه)</label><input id="recoveryPassword" type="password" class="control" autocomplete="new-password" minlength="14" maxlength="128" required></div><button class="btn" type="submit">ذخیره رمز جدید</button><div id="recoveryPasswordMsg" class="notice hidden" role="status"></div></form>
         <a class="btn secondary" href="./api/download/" style="width:100%;margin-top:12px">دانلود آخرین نسخه اندروید</a>
         <section id="mfaLoginBox" class="bootstrap-box hidden" aria-live="polite">
           <strong>تأیید هویت دومرحله‌ای</strong>
@@ -604,7 +609,6 @@
 
     const SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
     const SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
-    const ADMIN_EMAIL = "admin@telefon-hooshmand.invalid";
     const BOOTSTRAP_URL = SUPABASE_URL + "/functions/v1/th-admin-bootstrap";
     const ADMIN_USERS_URL = SUPABASE_URL + "/functions/v1/th-admin-users";
     const BUCKET = "telefon-hooshmand-apks";
@@ -909,9 +913,17 @@
       if (!username || !password) return notice("loginMsg","نام کاربری و رمز عبور را وارد کن.","error");
       busy("loginBtn",true,"در حال بررسی اطلاعات...");
       try {
-        const email = username.toLowerCase() === "admin" ? ADMIN_EMAIL : username;
-        const { data, error } = await db.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        let data;
+        if(username.includes("@")){
+          const result=await db.auth.signInWithPassword({email:username,password});
+          if(result.error)throw result.error;data=result.data;
+        }else{
+          const response=await fetch(ADMIN_USERS_URL,{method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY},body:JSON.stringify({action:"login",username,password})});
+          const result=await response.json().catch(()=>({}));
+          if(!response.ok||!result.access_token||!result.refresh_token)throw new Error("invalid_credentials");
+          const session=await db.auth.setSession({access_token:result.access_token,refresh_token:result.refresh_token});
+          if(session.error)throw session.error;data=session.data;
+        }
         const { data: adminRow, error: roleError } = await db.from("th_admins")
           .select("username,role,mfa_required").eq("user_id",data.user.id).maybeSingle();
         if (roleError || !adminRow) {
@@ -929,6 +941,7 @@
           : "ورود انجام نشد. نام کاربری و رمز عبور را بررسی کن.";
         notice("loginMsg",text,"error");
       } finally {
+        $("password").value="";
         busy("loginBtn",false,"ورود به پنل");
       }
     });
@@ -981,7 +994,9 @@
       if(supportPollTimer){clearInterval(supportPollTimer);supportPollTimer=null;}
       currentUser=null;currentRole="viewer";currentMfaRequired=false;
       pendingLoginFactorId=null;pendingLoginChallengeId=null;
-      selectedSupportTicket=null;supportTickets=[];currentPage="overview";
+      selectedSupportTicket=null;supportTickets=[];releases=[];creatorName="";currentPage="overview";
+      pendingMfaFactor=null;
+      $("mfaSecret").textContent="";$("mfaQr").removeAttribute("src");$("mfaSetup").classList.add("hidden");$("mfaCode").value="";
       for(const id of ["supportList","supportMessages","adminsList","activityList","releaseTable","overviewReleases","versionDistribution","diagnosticsList","shortcutTable","announcementList","draftList","createdUsername","createdPassword"]){
         const el=$(id);if(el)el.replaceChildren();
       }
@@ -1129,10 +1144,8 @@
         await loadActivity();
         showPage("releases");
       } catch (error) {
-        if (objectPath) {
-          const cleanup = await db.storage.from(BUCKET).remove([objectPath]);
-          if (cleanup.error) console.warn("orphaned APK cleanup failed",cleanup.error);
-        }
+        // Never remove a release object after a failed request: the publish may have committed.
+        // Unreferenced objects are reviewed and cleaned by a controlled server operation.
         notice("publishMsg","انتشار ناموفق بود: " + (error.message || "خطای نامشخص"),"error");
       } finally {
         busy("publishBtn",false,"بارگذاری و انتشار نسخه");
@@ -1479,7 +1492,38 @@
       notice("loginMsg","ورود لغو شد.","info");
     });
 
-    checkSession();
+    let recoveryMode=false;
+    db.auth.onAuthStateChange((event)=>{
+      if(event==="PASSWORD_RECOVERY"){
+        recoveryMode=true;
+        setVisible("appShell",false);setVisible("loginView",true);
+        $("loginForm").classList.add("hidden");setVisible("bootstrapBox",false);setVisible("mfaLoginBox",false);
+        setVisible("recoveryPasswordForm",true);
+      }
+      if(event==="SIGNED_OUT"&&!recoveryMode)clearSessionUI();
+    });
+    $("recoveryRequestForm").addEventListener("submit",async e=>{
+      e.preventDefault();
+      const email=$("recoveryEmail").value.trim();
+      if(email.toLowerCase().endsWith(".invalid"))return notice("recoveryMsg","بازیابی به ایمیل واقعی تأییدشده نیاز دارد.","error");
+      const redirectTo=location.origin+location.pathname;
+      const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo});
+      if(error)notice("recoveryMsg","ارسال پیوند انجام نشد. بعداً دوباره تلاش کنید.","error");
+      else notice("recoveryMsg","در صورت وجود حساب، پیوند بازیابی به ایمیل ارسال می‌شود.","success");
+    });
+    $("recoveryPasswordForm").addEventListener("submit",async e=>{
+      e.preventDefault();if(!recoveryMode)return;
+      const password=$("recoveryPassword").value;
+      if(password.length<14||password.length>128)return notice("recoveryPasswordMsg","رمز باید بین ۱۴ و ۱۲۸ نویسه باشد.","error");
+      const {error}=await db.auth.updateUser({password});
+      $("recoveryPassword").value="";
+      if(error)return notice("recoveryPasswordMsg","تغییر رمز انجام نشد.","error");
+      recoveryMode=false;
+      setVisible("recoveryPasswordForm",false);
+      await db.auth.signOut();
+      clearSessionUI();notice("loginMsg","رمز جدید ثبت شد. دوباره وارد شوید.","success");
+    });
+    setTimeout(()=>{if(!recoveryMode)checkSession();},0);
   </script>
 </body>
 </html>
