@@ -1,10 +1,10 @@
 -- Local database only. All fixtures and test effects roll back.
 \set ON_ERROR_STOP on
 begin;
-insert into auth.users(id,email) values
- ('00000000-0000-4000-8000-000000000001','owner@example.test'),
- ('00000000-0000-4000-8000-000000000002','publisher@example.test'),
- ('00000000-0000-4000-8000-000000000003','viewer@example.test');
+insert into auth.users(id,email,email_confirmed_at) values
+ ('00000000-0000-4000-8000-000000000001','owner@example.test',now()),
+ ('00000000-0000-4000-8000-000000000002','publisher@example.test',now()),
+ ('00000000-0000-4000-8000-000000000003','viewer@example.test',now());
 insert into public.th_admins(user_id,username,role,mfa_required) values
  ('00000000-0000-4000-8000-000000000001','test_owner','owner',true),
  ('00000000-0000-4000-8000-000000000002','test_publisher','publisher',true),
@@ -46,6 +46,8 @@ values('test-beta',901,'optional','releases/901/test.apk','beta',true,now());
 set local role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 do $$ declare id1 uuid; id2 uuid; begin
+ if public.th_admin_user_for_email('OWNER@example.test') is distinct from '00000000-0000-4000-8000-000000000001'::uuid then raise exception 'FAIL admin email lookup'; end if;
+ if public.th_admin_user_for_email('missing@example.test') is not null then raise exception 'FAIL missing admin lookup'; end if;
  id1:=public.th_publish_release_from_ci_v2('test-stable',903,'','optional','releases/903/test.apk',1,repeat('a',64));
  id2:=public.th_publish_release_from_ci_v2('test-stable',903,'','optional','releases/903/test.apk',1,repeat('a',64));
  if id1 is null or id1<>id2 then raise exception 'FAIL idempotency'; end if;
@@ -87,14 +89,14 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-00000000
 -- session-local switch permits checking RLS independently of the Storage API's
 -- direct-SQL-delete guard; never set it in an operational migration.
 set local storage.allow_delete_query = 'true';
-do $ declare n integer; begin
+do $$ declare n integer; begin
  delete from storage.objects where bucket_id='telefon-hooshmand-apks' and name='releases/903/test.apk';
  get diagnostics n = row_count;
  if n<>0 then raise exception 'FAIL published APK deleted'; end if;
  delete from storage.objects where bucket_id='telefon-hooshmand-apks' and name='releases/902/test.apk';
  get diagnostics n = row_count;
  if n<>1 then raise exception 'FAIL owner could not delete unpublished synthetic object'; end if;
-end; $;
+end; $$;
 reset role;
 rollback;
 \echo 'PASS: RLS, audit timestamp, release isolation/idempotency, quotas, support ownership and last-owner guard'
