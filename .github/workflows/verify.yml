@@ -1,0 +1,67 @@
+name: Verify Android and web (no deployment)
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'fix/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare app assets
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/assets/fonts
+          base64 --decode assets/app-icon.webp.b64 > app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp
+          for weight in Regular Bold; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/fonts/ttf/Vazirmatn-${weight}.ttf" -o "app/src/main/assets/fonts/Vazirmatn-${weight}.ttf"
+          done
+      - run: gradle --no-daemon --stacktrace lintDebug testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test-results
+          path: |
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: warn
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check JavaScript syntax
+        run: |
+          python3 - <<'PY'
+          import re, subprocess
+          from pathlib import Path
+          for i, source in enumerate(["site/index.html", "site/api/download/index.html", "site/windows/play/index.html"]):
+              html = Path(source).read_text(encoding="utf-8")
+              scripts = re.findall(r'<script type="module">([\s\S]*?)</script>', html)
+              if not scripts:
+                  raise SystemExit(f"No module script in {source}")
+              for j, script in enumerate(scripts):
+                  path = Path(f"/tmp/th-{i}-{j}.mjs")
+                  path.write_text(script, encoding="utf-8")
+                  subprocess.run(["node", "--check", str(path)], check=True)
+          PY
