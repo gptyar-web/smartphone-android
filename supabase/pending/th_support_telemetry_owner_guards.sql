@@ -104,7 +104,7 @@ create index if not exists th_support_install_created_idx on public.th_support_t
 create index if not exists th_support_messages_ticket_time_idx on public.th_support_messages(ticket_id,created_at,id);
 
 create function public.th_support_list_page(p_installation_id uuid,p_access_hash text,p_offset integer,p_limit integer,p_include_messages boolean)
-returns jsonb language sql stable set search_path='' as $
+returns jsonb language sql stable set search_path='' as $$
   with page as (
     select id,subject,status,created_at,updated_at,last_message_at
     from public.th_support_tickets
@@ -126,11 +126,11 @@ returns jsonb language sql stable set search_path='' as $
       ),'[]'::jsonb) else '[]'::jsonb end)
       order by t.last_message_at desc,t.id),'[]'::jsonb))
   from bounded t;
-$;
+$$;
 revoke all on function public.th_support_list_page(uuid,text,integer,integer,boolean) from public,anon,authenticated;
 grant execute on function public.th_support_list_page(uuid,text,integer,integer,boolean) to service_role;
 create function public.th_support_message_page(p_installation_id uuid,p_access_hash text,p_ticket_id uuid,p_offset integer,p_limit integer)
-returns jsonb language plpgsql stable set search_path='' as $
+returns jsonb language plpgsql stable set search_path='' as $$
 declare t public.th_support_tickets%rowtype; items jsonb; more boolean; n integer;
 begin
   select * into t from public.th_support_tickets
@@ -145,7 +145,7 @@ begin
     (select count(*) from page)>n into items,more from bounded b;
   return jsonb_build_object('success',true,'ticket',to_jsonb(t)-'access_token_hash'-'installation_id'
      ||jsonb_build_object('messages',items,'has_more',more));
-end; $;
+end; $$;
 revoke all on function public.th_support_message_page(uuid,text,uuid,integer,integer) from public,anon,authenticated;
 grant execute on function public.th_support_message_page(uuid,text,uuid,integer,integer) to service_role;
 
