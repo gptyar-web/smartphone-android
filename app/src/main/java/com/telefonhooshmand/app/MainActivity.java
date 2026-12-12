@@ -112,6 +112,8 @@ public class MainActivity extends Activity {
     private String currentPage = "dialer";
     private ToneGenerator toneGenerator;
     private VoiceRoomClient voiceRoomClient;
+    private long voiceGeneration;
+    private long contactsGeneration;
     private EditText voiceCodeInput;
     private TextView voiceStatusView, voiceMicButton, voiceMicStatusView;
     private String activeVoiceCode = "";
@@ -873,7 +875,7 @@ public class MainActivity extends Activity {
         addHeader(root, "مکالمه بی‌سیم");
         ScrollView sc = scroll(root);
         LinearLayout c = column(sc);
-        addText(c, "با یک نفر دیگر اتاق صوتی خصوصی بسازید. هر دو گوشی باید به یک شبکه Wi-Fi یا نقطه اتصال همراه متصل باشند و اینترنت فعال داشته باشند. برای ورود به این بخش، کد 1395 را در شماره‌گیر وارد کنید.", 13, muted(), false);
+        addText(c, "با یک نفر دیگر اتاق صوتی دو نفره بسازید. هر دو دستگاه به اینترنت نیاز دارند، اما لازم نیست در یک شبکه Wi-Fi باشند. کد 1395 را وارد کنید و دکمه اجرای فرمان را بزنید.", 13, muted(), false);
         addGap(c, 12);
         addButton(c, "ساخت اتاق جدید و دریافت کد", true, this::startVoiceRoomCreate);
         addButton(c, "ورود به اتاق با کد اتصال", false, this::showVoiceJoinScreen);
@@ -884,32 +886,41 @@ public class MainActivity extends Activity {
     }
 
     private void initVoiceRoomClient() {
+        final long generation=++voiceGeneration;
         if (voiceRoomClient != null) voiceRoomClient.leave();
         voiceRoomClient = new VoiceRoomClient(this, new VoiceRoomClient.Listener() {
             @Override public void onRoomCreated(String code) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 activeVoiceCode = code;
                 showVoiceWaitingScreen(code, "کد را برای نفر دوم بفرستید.");
             }
             @Override public void onRoomJoined() {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 showVoiceCallScreen("به اتاق متصل شدی؛ منتظر برقراری ارتباط صوتی...");
             }
             @Override public void onPeerReady() {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 showVoiceCallScreen("نفر دوم متصل شد؛ در حال برقراری تماس...");
             }
             @Override public void onCallConnected() {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 showVoiceCallScreen("ارتباط صوتی برقرار است.");
             }
             @Override public void onStatus(String message) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 if (voiceStatusView != null) voiceStatusView.setText(message);
             }
             @Override public void onMicChanged(boolean enabled) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 updateVoiceMicUi(enabled);
             }
             @Override public void onError(String message) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 if (voiceStatusView != null) voiceStatusView.setText(message);
                 toast(message);
             }
             @Override public void onEnded() {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 voiceRoomClient = null;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 voiceStatusView = null;
@@ -1060,6 +1071,7 @@ public class MainActivity extends Activity {
     }
 
     private void finishVoiceRoom() {
+        voiceGeneration++;
         if (voiceRoomClient != null) {
             voiceRoomClient.leave();
             voiceRoomClient = null;
@@ -1083,7 +1095,7 @@ public class MainActivity extends Activity {
                 + "• راهنمای تنظیمات در صورت رد مجوز میکروفون\n"
                 + "• پایان امن مکالمه و بستن اتاق\n"
                 + "• نمایش این گزارش فقط یک‌بار پس از بروزرسانی\n\n"
-                + "برای مکالمه، هر دو گوشی را به یک Wi-Fi یا نقطه اتصال همراه با اینترنت وصل کنید.";
+                + "برای مکالمه، هر دو دستگاه باید اینترنت فعال داشته باشند؛ شبکه یکسان الزامی نیست.";
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("تغییرات نسخه " + BuildConfig.VERSION_NAME)
                 .setMessage(message)
@@ -1095,6 +1107,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        voiceGeneration++;
+        contactsGeneration++;
         if (voiceRoomClient != null) {
             voiceRoomClient.leave();
             voiceRoomClient = null;
@@ -1238,17 +1252,8 @@ public class MainActivity extends Activity {
     }
     private void showContactsScreen() {
         currentPage = "contacts";
+        final long generation=++contactsGeneration;
         contacts.clear();
-        try (Cursor cursor = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER},
-                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
-            if (cursor != null) while (cursor.moveToNext()) {
-                JSONObject o = new JSONObject();
-                o.put("name", cursor.getString(0));
-                o.put("number", asciiDigits(cursor.getString(1)));
-                contacts.add(o);
-            }
-        } catch (Exception e) { toast("خواندن مخاطبین انجام نشد."); }
         LinearLayout root = verticalRoot();
         addHeader(root, "مخاطبین");
         EditText search = new EditText(this);
@@ -1260,21 +1265,63 @@ public class MainActivity extends Activity {
         root.addView(search, new LinearLayout.LayoutParams(-1, dp(48)));
         ScrollView sc = scroll(root);
         LinearLayout list = column(sc);
-        renderContacts(list, "");
+        addText(list,"در حال دریافت مخاطبین...",13,muted(),false);
+        setContentView(root);
+        new Thread(()->{
+        ArrayList<JSONObject> loaded=new ArrayList<>();
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
+        try (Cursor cursor = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER},
+                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
+            if (cursor != null) while (cursor.moveToNext()) {
+                String raw=cursor.getString(1);
+                if(raw==null)continue;
+                String number=asciiDigits(raw);
+                String normalized=android.telephony.PhoneNumberUtils.normalizeNumber(number);
+                if(normalized.isEmpty()||!seen.add(normalized))continue;
+                JSONObject o = new JSONObject();
+                o.put("name",cursor.getString(0)==null?"":cursor.getString(0));
+                o.put("number",number);
+                loaded.add(o);
+            }
+        } catch (Exception e) {
+            runOnUiThread(()->{if(generation==contactsGeneration&&!isDestroyed()&&"contacts".equals(currentPage)){
+                list.removeAllViews();addText(list,"خواندن مخاطبین انجام نشد.",13,muted(),false);
+            }});
+            return;
+        }
+        runOnUiThread(()->{
+            if(generation!=contactsGeneration||isDestroyed()||isFinishing()||!"contacts".equals(currentPage))return;
+            contacts.clear();contacts.addAll(loaded);
+            renderContacts(list,search.getText().toString());
+        });
+        }).start();
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int st,int count,int after) {}
             public void onTextChanged(CharSequence s,int st,int before,int count) { renderContacts(list,s.toString()); }
             public void afterTextChanged(Editable e) {}
         });
-        setContentView(root);
     }
     private void renderContacts(LinearLayout list, String query) {
-        list.removeAllViews();
+        renderContactsPage(list,query,0);
+    }
+    private void renderContactsPage(LinearLayout list, String query,int offset) {
+        if(offset==0)list.removeAllViews();
+        int matched=0;
         String q = query.toLowerCase(Locale.ROOT);
         int count=0;
         for (JSONObject o: contacts) {
             String name=o.optString("name",""), number=o.optString("number","");
-            if (!name.toLowerCase(Locale.ROOT).contains(q) && !number.contains(asciiDigits(q))) continue;
+            String numericQuery=asciiDigits(q).replaceAll("[^0-9+]","");
+            if (!name.toLowerCase(Locale.ROOT).contains(q) && (numericQuery.isEmpty()||!android.telephony.PhoneNumberUtils.normalizeNumber(number).contains(numericQuery))) continue;
+            if(matched++<offset)continue;
+            if(count>=60){
+                addButton(list,"نمایش مخاطبین بیشتر",false,()->{
+                    list.removeViewAt(list.getChildCount()-1);
+                    renderContactsPage(list,query,offset+60);
+                });
+                break;
+            }
             LinearLayout row=new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(10),dp(10),dp(10),dp(10)); row.setBackground(rounded(surface2(),0,12));
@@ -1291,7 +1338,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.topMargin=dp(6); list.addView(row,p);
             count++;
         }
-        if(count==0) addText(list,"مخاطبی پیدا نشد.",13,muted(),false);
+        if(count==0&&offset==0) addText(list,"مخاطبی پیدا نشد.",13,muted(),false);
     }
     private JSONArray favorites() {
         try { return new JSONArray(prefs.getString("favorites","[]")); } catch(Exception e){ return new JSONArray(); }
