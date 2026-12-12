@@ -227,7 +227,6 @@
         keepalive,
         headers: {
           "apikey": SUPABASE_KEY,
-          "Authorization": "Bearer " + SUPABASE_KEY,
           "Content-Type": "application/json",
           "Accept": "application/json"
         },
@@ -576,8 +575,7 @@
           keepalive: true,
           headers: {
             "apikey": SUPABASE_KEY,
-            "Authorization": "Bearer " + SUPABASE_KEY,
-            "Content-Type": "application/json"
+              "Content-Type": "application/json"
           },
           body: JSON.stringify({
             action: "leave",
