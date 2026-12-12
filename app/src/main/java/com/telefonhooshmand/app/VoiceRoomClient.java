@@ -483,7 +483,7 @@ public final class VoiceRoomClient {
                             main.post(() -> listener.onCallConnected());
                         }
                     } else if (state == PeerConnection.IceConnectionState.FAILED) {
-                        notifyError("اتصال مستقیم برقرار نشد. هر دو گوشی را به یک نقطه اتصال متصل کنید.");
+                        notifyError("ارتباط صوتی برقرار نشد؛ اینترنت یا دسترسی شبکه به سرور واسط TURN را بررسی کنید.");
                     } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
                         notifyStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
                     }
@@ -520,6 +520,15 @@ public final class VoiceRoomClient {
             peer.setAudioRecording(true);
             peer.addTrack(localAudio, Collections.singletonList("TH_AUDIO_STREAM"));
         } catch (Exception e) {
+            try { if (peer != null) { peer.close(); peer.dispose(); } } catch (Exception ignored) {}
+            peer = null;
+            try { if (localAudio != null) localAudio.dispose(); } catch (Exception ignored) {}
+            localAudio = null;
+            try { if (audioSource != null) audioSource.dispose(); } catch (Exception ignored) {}
+            audioSource = null;
+            try { if (factory != null) factory.dispose(); } catch (Exception ignored) {}
+            factory = null;
+            restoreAudioRoute();
             notifyError("راه‌اندازی صدای زنده ناموفق بود. مجوز میکروفون و سازگاری دستگاه را بررسی کنید.");
         }
     }
