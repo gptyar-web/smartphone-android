@@ -451,7 +451,7 @@
             <div class="field"><label for="releaseNotes">تغییرات این نسخه</label><textarea id="releaseNotes" class="control" placeholder="ویژگی‌های جدید، اصلاح خطاها و تغییرات این نسخه را بنویس..." maxlength="5000"></textarea><span class="help">این توضیحات در پنل تاریخچه نسخه‌ها ثبت می‌شود و در پیام بروزرسانی برنامه نمایش داده خواهد شد.</span></div>
             <div class="upload-hint"><strong>نکته مهم:</strong> برای نصب بروزرسانی روی نسخه قبلی، APK باید با همان کلید امضای ثابت برنامه ساخته شده باشد. فایل‌های APK تا سقف ۱۵۰ مگابایت پذیرفته می‌شوند.</div>
             <div id="publishMsg" class="notice hidden"></div>
-            <div class="form-footer"><p>با انتخاب «انتشار نسخه»، نسخه جدید فعال می‌شود و نسخه قبلی به آرشیو منتقل خواهد شد.</p><div class="table-actions"><button id="saveDraftBtn" class="btn secondary" type="button">ذخیره پیش‌نویس</button><button id="publishBtn" class="btn" type="submit">بارگذاری و انتشار نسخه <span>←</span></button></div></div>
+            <div class="form-footer"><p>با انتخاب «انتشار نسخه»، نسخه جدید فعال می‌شود و نسخه قبلی به آرشیو منتقل خواهد شد.</p><div class="table-actions"><button id="saveDraftBtn" class="btn secondary" type="button">ذخیره پیش‌نویس</button><button id="publishBtn" class="btn" type="submit">تطبیق فایل تأییدشده و انتشار نسخه <span>←</span></button></div></div>
           </form>
         </section>
         <section class="panel-card" style="margin-top:18px"><div class="section-title"><div><h2>پیش‌نویس‌های انتشار</h2><p>نسخه‌هایی که هنوز APK آن‌ها منتشر نشده است.</p></div></div><div id="draftList"><div class="empty-state">در حال دریافت پیش‌نویس‌ها...</div></div></section>
@@ -1102,31 +1102,17 @@
         return notice("publishMsg","خواندن فایل انتخاب‌شده ناموفق بود.","error");
       }
 
-      busy("publishBtn",true,"در حال بارگذاری فایل...");
-      let objectPath = "";
+      busy("publishBtn",true,"در حال تطبیق فایل تأییدشده...");
       try {
-        const safeName = "TelefonHooshmand-" + versionName.replace(/[^0-9A-Za-z._-]/g,"_") + ".apk";
-        objectPath = "releases/" + versionCode + "/" + safeName;
-        const { error: uploadError } = await db.storage.from(BUCKET).upload(objectPath,file,{
-          contentType:"application/vnd.android.package-archive",
-          cacheControl:"3600",
-          upsert:false
-        });
-        if (uploadError) throw uploadError;
-
-        busy("publishBtn",true,"در حال ثبت انتشار...");
         const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
         const apkSha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2,"0")).join("");
-        const { data: releaseId, error: publishError } = await db.rpc("th_publish_release_v2",{
-          p_version_name:versionName,
-          p_version_code:versionCode,
-          p_release_notes:notes,
-          p_update_policy:policy,
-          p_apk_object_path:objectPath,
-          p_min_supported_version_code:minSupported,
-          p_channel:channel,
-          p_rollout_percent:rollout,
-          p_apk_sha256:apkSha256
+        const {data:artifact,error:artifactError}=await db.from("th_verified_release_artifacts")
+          .select("version_name,version_code,apk_sha256").eq("version_code",versionCode).eq("apk_sha256",apkSha256).maybeSingle();
+        if(artifactError)throw artifactError;
+        if(!artifact||artifact.version_name!==versionName)throw new Error("این فایل هنوز در مسیر امن CI تأیید نشده است. ابتدا حالت آماده‌سازی نسخه را اجرا کنید.");
+        busy("publishBtn",true,"در حال ثبت انتشار...");
+        const { data: releaseId, error: publishError } = await db.rpc("th_publish_verified_release",{
+          p_code:versionCode,p_hash:apkSha256,p_notes:notes,p_policy:policy,p_min:minSupported,p_channel:channel,p_rollout:rollout
         });
         if (publishError) throw publishError;
         if (!releaseId) throw new Error("شناسه نسخه جدید از پایگاه داده دریافت نشد.");
@@ -1159,14 +1145,8 @@
       if (!window.confirm("این نسخه از حالت فعال خارج شود؟ کاربران دیگر این نسخه را به‌عنوان بروزرسانی جدید دریافت نمی‌کنند.")) return;
       button.disabled = true;
       try {
-        const { error } = await db.from("th_app_releases").update({is_published:false}).eq("id",id);
-        if (error) throw error;
-        const audit = await db.from("th_app_audit_logs").insert({
-          admin_user_id:currentUser.id,
-          action:"release_unpublished",
-          details:{release_id:id}
-        });
-        if (audit.error) console.warn("audit log insert failed",audit.error);
+        const {error}=await db.rpc("th_unpublish_verified_release",{p_id:id});
+        if(error)throw error;
         await loadReleases();
         await loadActivity();
         toast("نسخه غیرفعال شد.","success");
