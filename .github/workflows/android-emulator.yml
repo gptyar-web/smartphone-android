@@ -7,7 +7,6 @@ on:
       - 'fix/**'
     paths:
       - 'app/**'
-      - '.github/workflows/android-emulator.yml'
   workflow_dispatch:
 permissions:
   contents: read
