@@ -133,7 +133,7 @@ Deno.serve(async (req: Request) => {
       raw+=decoder.decode();
     }finally{reader.releaseLock();}
     let body;
-    try{body=JSON.parse(raw);}catch{return json({error:"invalid_body"},400);}
+    try{body=JSON.parse(raw);}catch{return size>8192?json({error:"body_too_large"},413):json({error:"invalid_body"},400);}
     if(!body||typeof body!=="object"||Array.isArray(body))return json({error:"invalid_body"},400);
     const action = String(body?.action ?? "");
     if (size>8192 && action!=="signal_send") return json({error:"body_too_large"},413);
@@ -282,7 +282,7 @@ Deno.serve(async (req: Request) => {
       if (data.error) {
         const status = data.error==="invalid_room_credentials" ? 403 :
           data.error==="room_closed"||data.error==="room_expired" ? 410 :
-          data.error==="room_not_found" ? 404 : data.error==="signal_limit" ? 429 :
+          data.error==="room_not_found" ? 404 : data.error==="signal_limit"||data.error==="signal_rate_limit" ? 429 :
           data.error==="signaling_unavailable" ? 409 : 400;
         return json({error:data.error},status);
       }
