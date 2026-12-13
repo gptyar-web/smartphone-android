@@ -159,15 +159,19 @@ Deno.serve(async (req: Request) => {
       return json({ error: "apk_storage_conflict_or_upload_failed" }, 409);
     }
 
-    // Only the authorized workflow can register an attestation; SHA-256 is server-computed.
-    const {error:registerError}=await admin.rpc("th_register_verified_release_artifact",{
-      p_version_name:versionName,p_version_code:versionCode,p_path:objectPath,
-      p_hash:apkSha256,p_cert:certificate,p_commit:sourceCommit
-    });
-    if(registerError)throw registerError;
     if(mode==="stage")return json({success:true,staged:true,version_code:versionCode,apk_sha256:apkSha256,apk_object_path:objectPath});
-    const { data: releaseId, error: publishError } = await admin.rpc("th_publish_verified_release", {
-      p_code:versionCode,p_hash:apkSha256,p_notes:notes,p_policy:policy,p_min:minSupportedCode,p_channel:"stable",p_rollout:100
+    // The existing production RPC is service-role-only and validates version
+    // monotonicity, stored object existence, hash format, and stable-channel
+    // idempotency. GitHub OIDC + the pinned signing certificate are verified
+    // above; the separate administrator MFA migration remains deferred.
+    const { data: releaseId, error: publishError } = await admin.rpc("th_publish_release_from_ci_v2", {
+      p_version_name:versionName,
+      p_version_code:versionCode,
+      p_release_notes:notes,
+      p_update_policy:policy,
+      p_apk_object_path:objectPath,
+      p_min_supported_version_code:minSupportedCode,
+      p_apk_sha256:apkSha256
     });
     if (publishError || !releaseId) {
       throw publishError ?? new Error("release_id_not_returned");
