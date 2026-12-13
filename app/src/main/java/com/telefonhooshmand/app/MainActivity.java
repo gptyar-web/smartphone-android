@@ -233,7 +233,7 @@ public class MainActivity extends Activity {
         }
     }
     private void requireAccess(){
-        if(!resumed||accessGranted()||lockPromptShown)return;
+        if(!resumed||accessGranted()||lockPromptShown||installingUpdate||isFinishing()||isDestroyed())return;
         if(vault.enabled()&&!appVerified){
             lockPromptShown=true;
             gate.verify(true,()->{
@@ -259,7 +259,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         resumed=false;commandRequestGeneration++;
         gate.cancel();
-        if(vault.enabled()&&!appVerified)lockPromptShown=false;
+        if(!awaitingDevice)lockPromptShown=false;
         if(isLockEnabled()){
             callException=lockAuthenticated&&hasLiveCall();
             if(!callException){lockAuthenticated=false;if(!awaitingDevice)appVerified=false;}
@@ -288,14 +288,18 @@ public class MainActivity extends Activity {
     }
     private void openGroup(){
         if(!accessGranted())return;
+        if (group!=null) return;
         currentPage="group";group=new GroupView(this,vault);
         setContentView(group.web);
+        updateLockVisibility();
         gateHandler.removeCallbacks(monitorCall);gateHandler.post(monitorCall);
     }
     void exitGroup(){
         GroupView old=group;group=null;
-        showVoiceRoomMenu();if(old!=null)old.destroy();
+        if(old!=null)old.destroy();
+        showVoiceRoomMenu();
         callChanged();
+        updateLockVisibility();
     }
 
     private void updateLockVisibility() {
@@ -643,6 +647,7 @@ public class MainActivity extends Activity {
     }
 
     private void executeEnteredCommand() {
+        if (!accessGranted()) return;
         final long request = ++commandRequestGeneration;
         String value = asciiDigits(enteredNumber.toString()).trim();
         if (value.isEmpty()) { toast("ابتدا کد فرمان را وارد کنید."); return; }
@@ -764,6 +769,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
     private void showMenuDialog() {
+        if (!accessGranted()) return;
         String[] options = {"راهنمای کدهای دستوری", "تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی", "کدهای شخصی برنامه و فایل"};
         new AlertDialog.Builder(this).setTitle("تلفن هوشمند").setItems(options, (d, which) -> {
             switch (which) {
@@ -800,7 +806,7 @@ public class MainActivity extends Activity {
         JSONArray active=requestJsonArray(SHORTCUTS_URL);
         JSONObject request=new JSONObject().put("action","android_codes");
         JSONArray all;
-        try{all=api.post(SUPABASE_URL+"/functions/v1/th-windows",request).getJSONArray("codes");}
+        try{all=api.post(SUPABASE_URL+"/functions/v1/th-personal-codes",request).getJSONArray("codes");}
         catch(Exception unavailable){
             if(registering)throw unavailable;
             all=new JSONArray(prefs.getString("personal_remote_reserved_v1","[]"));
@@ -923,6 +929,7 @@ public class MainActivity extends Activity {
     }
 
     private void promptPersonalCode(String type, String oldCode) {
+        if (!accessGranted() || !resumed) return;
         if (!"app".equals(type) && !"file".equals(type)) return;
         EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -1020,6 +1027,10 @@ public class MainActivity extends Activity {
     }
 
     private boolean savePersonalCommand(String code, String oldCode, String type, String target, String label) {
+        if (target == null || target.isEmpty() || target.length()>4096 || label==null || label.length()>512 ||
+            (!"app".equals(type) && !"file".equals(type)) ||
+            ("file".equals(type) && !"content".equals(Uri.parse(target).getScheme())) ||
+            ("app".equals(type) && !target.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+"))) return false;
         JSONObject entries = personalCommands();
         if (!PersonalCommandPolicy.valid(code, this::isEmergencyNumber) || isKnownRemoteCode(code)
                 || (entries.has(code) && !code.equals(oldCode))) {
@@ -1332,6 +1343,7 @@ public class MainActivity extends Activity {
                 voiceMicButton = null;
                 voiceMicStatusView = null;
                 showDialer();
+                updateLockVisibility();
                 toast("ارتباط مکالمه پایان یافت.");
             }
         });
@@ -1567,12 +1579,14 @@ public class MainActivity extends Activity {
                     showSettingsScreen();
                 } else {
                     lockAuthenticated = false;
+                    appVerified = !vault.enabled() || appVerified;
                     updateLockVisibility();
-                    showDeviceLock();
+                    requireAccess();
                 }
             } else {
-                lockAuthenticated = true;
+                lockAuthenticated = !vault.enabled() || appVerified;
                 updateLockVisibility();
+                requireAccess();
             }
         });
         addSwitch(c, "نمایش اعلان‌ها", "نمایش اطلاعیه‌های منتشرشده در برنامه و نوار اعلان اندروید", "announcements_enabled", true, v -> {
@@ -1996,7 +2010,7 @@ public class MainActivity extends Activity {
         });
     }
     private void showDeviceLock() {
-        if (lockPromptShown || !isLockEnabled()) return;
+        if (lockPromptShown || !prefs.getBoolean("biometric_lock",false)) return;
         KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         try {
             Intent i = km != null && km.isDeviceSecure()
