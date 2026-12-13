@@ -160,122 +160,7 @@ begin
    delete from th_groups.signals where sender=m.id or recipient=m.id;
  elsif act='signal' and target.session_id=(b->>'to')::uuid and m.session_id=(b->>'session')::uuid
    and target.seen>clock_at-interval '25 seconds' and jsonb_typeof(b->'data')='object' and octet_length((b->'data')::text)<20000 then
-   if coalesce(b->'data'->>'key','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}
-    values(r.id,m.id,dest,m.session_id,target.session_id,b->'data');
-   return '{"ok":true}';
- elsif act in ('ice','ping','down','up') then return jsonb_build_object('member',m.id);
- elsif act='send' and r.chat and char_length(txt) between 1 and 2000 then
-   if (select count(*) from th_groups.messages where room=r.id)>=2000 then return '{"error":"capacity"}';end if;
-   if obj is not null and not exists(select 1 from th_groups.messages x where x.id=obj and x.room=r.id and
-        ((x.recipient is null and dest is null) or (x.recipient=m.id and x.author=dest) or (x.author=m.id and x.recipient=dest)))
-   then return '{"error":"invalid_parent"}';end if;
-   insert into th_groups.messages(room,author,recipient,parent,body) values(r.id,m.id,dest,obj,txt) returning * into msg;
-   result:=jsonb_build_object('id',msg.id);
- elsif act='unpin' and can_manage and r.chat then
-   update th_groups.rooms set pin=null where id=r.id;
- elsif act in ('edit','delete','read','react','pin') and r.chat then
-   select * into msg from th_groups.messages where room=r.id and id=obj and (recipient is null or m.id in(author,recipient));
-   if not found then return '{"error":"inaccessible"}';end if;
-   if act='edit' and msg.author=m.id and char_length(txt) between 1 and 2000 then
-     update th_groups.messages set body=txt,edited=clock_at,readers='{}' where id=obj;
-   elsif act='delete' and (msg.author=m.id or (can_moderate and msg.recipient is null)) then
-     update th_groups.rooms set pin=null where id=r.id and pin=obj;
-     delete from th_groups.messages where id=obj;
-   elsif act='read' and msg.author<>m.id then
-     if m.id=any(msg.readers) then return '{"ok":true}';end if;
-     update th_groups.messages set readers=array_append(readers,m.id) where id=obj;
-   elsif act='react' and txt in ('👍','❤️','😂','👏','😢','') then
-     update th_groups.messages set reactions=case when txt='' then reactions-m.id::text
-       else reactions||jsonb_build_object(m.id::text,txt) end where id=obj;
-   elsif act='pin' and can_manage and msg.recipient is null then
-     update th_groups.rooms set pin=obj where id=r.id;
-   else return '{"error":"denied"}';end if;
- elsif act='history' and r.chat then
-   filter_day:=(b->>'day')::date;
-   return jsonb_build_object('messages',coalesce((select jsonb_agg(to_jsonb(x) order by x.created) from (
-     select q.*,a.label as sender from th_groups.messages q join th_groups.members a on a.id=q.author
-     where q.room=r.id and (q.recipient is null or m.id in(q.author,q.recipient))
-       and (obj is null or q.id=obj)
-       and (not (b?'conversation') or (b->>'conversation' is null and q.recipient is null) or
-           (q.recipient is not null and (b->>'conversation')::uuid in (q.author,q.recipient)))
-       and (b->>'before' is null or q.created<(b->>'before')::timestamptz)
-       and (filter_day is null or (q.created at time zone 'Asia/Tehran')::date=filter_day)
-       and (txt is null or strpos(lower(q.body),lower(txt))>0)
-       and (b->>'sender' is null or strpos(lower(a.label),lower(b->>'sender'))>0)
-     order by q.created desc limit 60) x),'[]'::jsonb));
- elsif act='poll' and char_length(txt) between 1 and 150 and jsonb_typeof(b->'choices')='array' then
-   opts:=array(select btrim(jsonb_array_elements_text(b->'choices')));
-   if cardinality(opts) not between 2 and 8 or cardinality(opts)<>(select count(distinct o) from unnest(opts)o)
-      or exists(select from unnest(opts)o where length(o) not between 1 and 80)
-      or (select count(*) from th_groups.polls where room=r.id)>=50 then return '{"error":"invalid_choices"}';end if;
-   insert into th_groups.polls(room,author,title,choices)values(r.id,m.id,txt,opts) returning * into pollrow;
-   result:=jsonb_build_object('id',pollrow.id);
- elsif act in ('vote','end') then
-   select * into pollrow from th_groups.polls where id=obj and room=r.id and not ended;
-   if not found then return '{"error":"poll_closed"}';end if;
-   if act='end' and (can_manage or pollrow.author=m.id) then update th_groups.polls set ended=true where id=obj;
-   elsif act='vote' and (b->>'choice')::int between 0 and cardinality(pollrow.choices)-1 then
-     insert into th_groups.votes values(obj,m.id,(b->>'choice')::int) on conflict do nothing;
-     if not found then return '{"error":"already_voted"}';end if;
-   else return '{"error":"denied"}';end if;
- elsif act='reserve' and length(b->>'name') between 1 and 120 and (b->>'bytes')::int between 1 and r.bytes_limit then
-   perform pg_advisory_xact_lock(hashtext('th_groups.files'));
-   if (select coalesce(sum(bytes),0) from th_groups.files where room=r.id)>18874368-(b->>'bytes')::int
-     or (select coalesce(sum(bytes),0) from th_groups.files)>104857600-(b->>'bytes')::int
-     or (select count(*) from th_groups.files where room=r.id)>=60 then return '{"error":"capacity"}';end if;
-   insert into th_groups.files(room,author,name,bytes,sha256)values(r.id,m.id,b->>'name',(b->>'bytes')::int,b->>'sha256') returning * into f;
-   return jsonb_build_object('id',f.id);
- elsif act in ('commit_file','discard','download') then
-   select * into f from th_groups.files where id=obj and room=r.id and not retired;
-   if not found then return '{"error":"inaccessible"}';end if;
-   if act='commit_file' and f.author=m.id and not f.ready then
-     update th_groups.files set ready=true where id=obj;
-   elsif act='discard' and (f.author=m.id or can_manage) then update th_groups.files set retired=true where id=obj;
-   elsif act='download' and f.ready then return jsonb_build_object('id',obj,'bytes',f.bytes,'sha256',f.sha256);
-   else return '{"error":"denied"}';end if;
- elsif act='sync' then
-   update th_groups.members set seen=clock_at,session_id=(b->>'session')::uuid where id=m.id;
-   delete from th_groups.signals where room=r.id and (created<clock_at-interval '60 seconds'
-     or (recipient=m.id and target_session=(b->>'session')::uuid and id<=coalesce((b->>'cursor')::bigint,0)));
-   last_sync:=coalesce((b->>'revision')::bigint,0);
-   result:=jsonb_build_object('state','active','me',m.id,'owner',m.owner,'rights',m.rights,'chat',r.chat,'blocked',r.blocked,
-     'revision',r.revision,'pin',r.pin,'limit',r.bytes_limit,
-     'members',coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'label',u.label,'state',u.state,'owner',u.owner,
-       'rights',u.rights,'online',coalesce(u.seen>clock_at-interval '25 seconds',false),'session',u.session_id,'hand',u.hand) order by u.hand,u.joined)
-       from th_groups.members u where u.room=r.id and (u.state='active' or (u.state='pending' and can_admit))),'[]'::jsonb),
-     'signals',coalesce((select jsonb_agg(to_jsonb(s) order by s.id) from (select * from th_groups.signals
-       where recipient=m.id and room=r.id and target_session=(b->>'session')::uuid
-       and created>clock_at-interval '60 seconds' order by id limit 32) s),'[]'::jsonb));
-   if r.revision<>last_sync then
-     result:=result||jsonb_build_object(
-       'polls',coalesce((select jsonb_agg(to_jsonb(q)||jsonb_build_object('totals',(
-          select jsonb_agg((select count(*) from th_groups.votes v where v.poll=q.id and v.choice=i) order by i)
-          from generate_series(0,cardinality(q.choices)-1)i),'voted',exists(select 1 from th_groups.votes v where v.poll=q.id and v.voter=m.id)) order by q.created desc)
-          from th_groups.polls q where q.room=r.id),'[]'::jsonb),
-       'files',coalesce((select jsonb_agg(to_jsonb(z)||jsonb_build_object('sender',a.label) order by z.created desc)
-          from th_groups.files z join th_groups.members a on a.id=z.author where z.room=r.id and z.ready and not z.retired),'[]'::jsonb));
-   end if;
-   return result;
- else return '{"error":"denied"}';end if;
- update th_groups.rooms set revision=revision+1 where id=r.id;
- return coalesce(result,'{"ok":true}'::jsonb);
-end;$$;
-revoke all on function public.th_group_v1(text,text,jsonb) from public,anon,authenticated;
-grant execute on function public.th_group_v1(text,text,jsonb) to service_role;
-
-create function public.th_group_gc(p_done uuid[] default '{}') returns setof uuid language plpgsql security invoker set search_path='' as $$
-begin
- delete from th_groups.signals where created<now()-interval '1 minute';
- delete from th_groups.members where state='pending' and joined<now()-interval '7 days';
- update th_groups.files set retired=true where not ready and created<now()-interval '15 minutes';
- delete from th_groups.files where retired and id=any(p_done);
- delete from th_groups.rooms r where r.closed<now()-interval '7 days' and not exists(select from th_groups.files f where f.room=r.id);
- return query select id from th_groups.files where retired limit 20;
-end$$;
-revoke all on function public.th_group_gc(uuid[]) from public,anon,authenticated;
-grant execute on function public.th_group_gc(uuid[]) to service_role;
-commit;
-
+   if coalesce(b->'data'->>'key','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
       or ((b->'data'?'sdp')=(b->'data'?'candidate')) then return '{"error":"invalid_signal"}';end if;
    if b->'data'?'sdp' then
      if jsonb_typeof(b->'data'->'sdp') is distinct from 'object'
@@ -368,15 +253,16 @@ commit;
  elsif act='sync' then
    update th_groups.members set seen=clock_at,session_id=(b->>'session')::uuid where id=m.id;
    delete from th_groups.signals where room=r.id and (created<clock_at-interval '60 seconds'
-     or (recipient=m.id and id<=coalesce((b->>'cursor')::bigint,0)));
+     or (recipient=m.id and target_session=(b->>'session')::uuid and id<=coalesce((b->>'cursor')::bigint,0)));
    last_sync:=coalesce((b->>'revision')::bigint,0);
    result:=jsonb_build_object('state','active','me',m.id,'owner',m.owner,'rights',m.rights,'chat',r.chat,'blocked',r.blocked,
      'revision',r.revision,'pin',r.pin,'limit',r.bytes_limit,
      'members',coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'label',u.label,'state',u.state,'owner',u.owner,
        'rights',u.rights,'online',coalesce(u.seen>clock_at-interval '25 seconds',false),'session',u.session_id,'hand',u.hand) order by u.hand,u.joined)
        from th_groups.members u where u.room=r.id and (u.state='active' or (u.state='pending' and can_admit))),'[]'::jsonb),
-     'signals',coalesce((select jsonb_agg(to_jsonb(s) order by s.id) from th_groups.signals s where s.recipient=m.id
-       and s.target_session=(b->>'session')::uuid and s.created>clock_at-interval '60 seconds'),'[]'::jsonb));
+     'signals',coalesce((select jsonb_agg(to_jsonb(s) order by s.id) from (select * from th_groups.signals
+       where recipient=m.id and room=r.id and target_session=(b->>'session')::uuid
+       and created>clock_at-interval '60 seconds' order by id limit 32) s),'[]'::jsonb));
    if r.revision<>last_sync then
      result:=result||jsonb_build_object(
        'polls',coalesce((select jsonb_agg(to_jsonb(q)||jsonb_build_object('totals',(
