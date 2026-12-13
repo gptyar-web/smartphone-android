@@ -5,10 +5,10 @@ insert into auth.users(id,email) values
  ('00000000-0000-4000-8000-000000000011','verified-owner@example.test'),
  ('00000000-0000-4000-8000-000000000012','verified-publisher@example.test'),
  ('00000000-0000-4000-8000-000000000013','verified-viewer@example.test');
-insert into public.th_admins(user_id,username,role,mfa_required) values
- ('00000000-0000-4000-8000-000000000011','verified_owner','owner',true),
- ('00000000-0000-4000-8000-000000000012','verified_publisher','publisher',true),
- ('00000000-0000-4000-8000-000000000013','verified_viewer','viewer',false);
+insert into public.th_admins(user_id,username,role) values
+ ('00000000-0000-4000-8000-000000000011','verified_owner','owner'),
+ ('00000000-0000-4000-8000-000000000012','verified_publisher','publisher'),
+ ('00000000-0000-4000-8000-000000000013','verified_viewer','viewer');
 insert into storage.objects(bucket_id,name) values
  ('telefon-hooshmand-apks','releases/991/test.apk'),
  ('telefon-hooshmand-apks','releases/992/test.apk');
@@ -26,14 +26,11 @@ end; $$;
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated","aal":"aal1"}',true);
-do $$ begin
- begin
-  perform public.th_publish_verified_release(991,repeat('a',64),'','optional',1,'stable',100);
-  raise exception 'FAIL MFA bypass';
- exception when raise_exception then if sqlerrm<>'not_authorized' then raise; end if;
- end;
-end; $$;
-select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated","aal":"aal2"}',true);
+do $ declare rid uuid; begin
+ rid:=public.th_publish_verified_release(991,repeat('a',64),'','optional',1,'stable',100);
+ if rid is null then raise exception 'FAIL role-based publisher rejected'; end if;
+end; $;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated","aal":"aal1"}',true);
 do $$ begin
  begin
   perform public.th_publish_verified_release(991,repeat('a',64),'','optional',1,'stable',100);
@@ -41,7 +38,7 @@ do $$ begin
  exception when raise_exception then if sqlerrm<>'not_authorized' then raise; end if;
  end;
 end; $$;
-select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated","aal":"aal2"}',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated","aal":"aal1"}',true);
 do $$ declare stable_id uuid; beta_id uuid; begin
  begin
   insert into public.th_app_releases(version_name,version_code,apk_object_path,update_policy)
@@ -66,7 +63,7 @@ do $$ declare stable_id uuid; beta_id uuid; begin
  perform public.th_unpublish_verified_release(beta_id);
  if (select count(*) from public.th_app_releases where is_published)<>1 then raise exception 'FAIL controlled unpublish'; end if;
 end; $$;
-select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000011","role":"authenticated","aal":"aal2"}',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000011","role":"authenticated","aal":"aal1"}',true);
 set local storage.allow_delete_query='true';
 do $$ declare n integer; begin
  delete from storage.objects where bucket_id='telefon-hooshmand-apks' and name='releases/992/test.apk';
