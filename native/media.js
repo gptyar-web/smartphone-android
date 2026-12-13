@@ -13,12 +13,12 @@ export class Voice {
     const t=stream.getAudioTracks()[0]
     if(this.closed){t.stop();return}
     this.track=t;t.onended=()=>this.mute()
-    try{for(const p of this.peers.values())await p.sender.replaceTrack(t)}catch(e){this.mute();throw e}
+    try{for(const p of this.peers.values())if(p.sender)await p.sender.replaceTrack(t)}catch(e){this.mute();throw e}
     this.status()
   }
   mute(){
     if(this.track){this.track.onended=null;this.track.stop();this.track=null}
-    for(const p of this.peers.values())p.sender.replaceTrack(null).catch(()=>{})
+    for(const p of this.peers.values())p.sender?.replaceTrack(null).catch(()=>{})
     this.status()
   }
   status(){
@@ -45,7 +45,7 @@ export class Voice {
     const pc=new RTCPeerConnection({iceServers:this.servers})
     const audio=document.createElement('audio');audio.autoplay=true;document.body.append(audio)
     const p={pc,audio,remote:other.session,queue:[],born:Date.now(),initiator}
-    p.sender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
+    if(initiator)p.sender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
     this.peers.set(other.id,p)
     p.send=data=>this.call('signal',{target:other.id,session:this.session,to:other.session,data})
     pc.onicecandidate=e=>{if(e.candidate)p.send({candidate:e.candidate.toJSON(),key:p.key}).catch(()=>{})}
@@ -59,7 +59,7 @@ export class Voice {
       else p.stale=null
       this.status()
     }
-    if(this.track)await p.sender.replaceTrack(this.track)
+    if(this.track&&p.sender)await p.sender.replaceTrack(this.track)
     if(initiator){
       p.key=crypto.randomUUID()
       await pc.setLocalDescription(await pc.createOffer())
@@ -98,6 +98,10 @@ export class Voice {
           }
           p.key=key
           await p.pc.setRemoteDescription(sdp)
+          const transceiver=p.pc.getTransceivers().find(t=>t.receiver.track.kind==='audio')
+          transceiver.direction='sendrecv'
+          p.sender=transceiver.sender
+          if(this.track)await p.sender.replaceTrack(this.track)
           await p.pc.setLocalDescription(await p.pc.createAnswer())
           await p.send({sdp:p.pc.localDescription,key})
         }else if(sdp?.type==='answer'&&p.initiator&&key===p.key)await p.pc.setRemoteDescription(sdp)

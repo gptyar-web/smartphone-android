@@ -168,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$ACCEPTED_SHA" = "$GITHUB_SHA" || { echo "::error::Device and audio acceptance missing for this commit."; exit 1; }
-          for workflow in verify.yml backend-verify.yml android-emulator.yml; do
+          for workflow in verify.yml backend-verify.yml android-emulator.yml windows.yml; do
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" \
               | jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha==$sha and .conclusion=="success")' >/dev/null
           done

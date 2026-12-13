@@ -51,3 +51,20 @@ assert call("sync",c)["state"]=="active"
 call("close",a)
 call("sync",c,410)
 print("PASS: group membership, approval, blocked joins, chat-off, hands, targeted signaling, network probes, private files, rotation and closure")
+
+def win(action,expected=200,**body):
+    req=urllib.request.Request(base+"/functions/v1/th-windows",json.dumps(dict(action=action,**body)).encode(),
+         headers={"apikey":os.environ["ANON_KEY"],"content-type":"application/json"})
+    try: resp=urllib.request.urlopen(req,timeout=30)
+    except urllib.error.HTTPError as e: resp=e
+    payload=resp.read()
+    assert resp.code==expected,(action,resp.code,payload[:140])
+    return json.loads(payload)
+assert win("latest")["release"] is None
+win("download",404,sha256="c"*64)
+win("publish",403)
+win("settings",403)
+win("admin",403)
+assert "codes" in win("android_codes")
+assert win("config",installation=str(uuid.uuid4()),build=1,report=True)["shortcuts"]=={}
+print("PASS: public release absence, draft protection, role checks and separated Windows config")
