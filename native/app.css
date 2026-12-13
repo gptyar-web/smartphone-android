@@ -1,0 +1,23 @@
+@font-face{font-family:Vazirmatn;src:url(fonts/Vazirmatn-Regular.ttf)}
+@font-face{font-family:Vazirmatn;src:url(fonts/Vazirmatn-Bold.ttf);font-weight:bold}
+*{box-sizing:border-box}body{font:15px/1.85 Vazirmatn,Tahoma,sans-serif;background:#0a0a0d;color:#faf8f8;--accent:#e33546;--panel:#1a1b21;--line:#34353c;--mute:#aaaab6;color-scheme:dark;margin:auto;max-width:740px;padding:0 18px 34px;overflow-wrap:anywhere}
+body.light{color:#14141e;background:#f7f7fa;--panel:#fff;--line:#d8d8df;--mute:#646474;color-scheme:light}
+header{display:flex;align-items:center;gap:14px;min-height:76px;border-bottom:1px solid var(--line);margin-bottom:20px}
+header strong{font-size:19px}time{margin-inline-start:auto;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}p{white-space:pre-line}
+#notice{position:sticky;top:6px;z-index:4;padding:12px 16px;border:1px solid #963e48;background:#411d26;color:white;border-radius:12px}
+h1,h2,h3{line-height:1.55;margin:22px 0 10px}h2{font-size:20px}h3{font-size:16px}
+button,input,textarea,select{background:var(--panel);color:inherit;border:1px solid var(--line);font:inherit;border-radius:12px;min-height:44px;padding:8px 14px;max-width:100%}
+button{cursor:pointer;transition:background .15s}button:enabled:hover,button:focus-visible{border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}input,textarea,select{display:block;width:100%;margin:8px 0}
+input[type=checkbox]{display:inline;width:20px;vertical-align:middle;margin-left:10px;accent-color:var(--accent)}
+.primary{background:#ca2035;color:white;font-weight:bold;border-color:#ea3346}.danger{color:#fa6372}
+.wide{display:block;width:100%;margin:10px 0}.row,nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.row>span{flex:1;min-width:100px}nav button{flex:auto}
+.card{background:var(--panel);border-radius:16px;padding:12px 16px;margin:12px 0;border:1px solid var(--line)}
+small,.muted,label{color:var(--mute)}small{font-size:13px}bdi{unicode-bidi:isolate}
+.dialer{max-width:330px;margin:auto}.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 22px;justify-items:center;direction:ltr;margin:16px 0 24px}
+.pad button{border-radius:50%;font:500 clamp(20px,4vh,30px) Vazirmatn,Tahoma;width:clamp(54px,9vh,82px);aspect-ratio:1;line-height:1;padding:0}
+.pad button:active{background:#a92638;color:white}#code{background:none;border:none;text-align:center;direction:ltr;font-size:30px;font-weight:bold;letter-spacing:3px;min-height:65px}
+img{vertical-align:middle;margin-left:10px}button.small{font-size:13px;padding:6px 10px;min-height:38px}
+[hidden]{display:none!important}.active{border-color:var(--accent)}progress{width:100%;accent-color:var(--accent)}
+@media(max-width:440px){header{gap:7px}header strong{font-size:15px}time{font-size:11px}body{padding:0 12px 22px}.pad{gap:8px 12px}}
