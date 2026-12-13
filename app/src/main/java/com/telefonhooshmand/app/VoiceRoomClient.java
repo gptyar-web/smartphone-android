@@ -138,7 +138,9 @@ public final class VoiceRoomClient {
                     body.put("room_id", roomId);
                     body.put("participant_token", participantToken);
                     postFunction(body);
-                } catch (Exception ignored) {}
+                } catch (RoomApiException error) {
+                    if (error.isTerminalRoomError()) main.post(() -> endFromRemote());
+                } catch (Exception ignored) { /* Transient network failure: retry next heartbeat. */ }
             });
             main.postDelayed(this, 60000);
         }
@@ -213,88 +215,37 @@ public final class VoiceRoomClient {
 
     private JSONObject postFunction(JSONObject body) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(FUNCTION_URL).openConnection();
-        connection.setRequestMethod("POST");
-        connection.setConnectTimeout(12000);
-        connection.setReadTimeout(15000);
-        connection.setDoOutput(true);
-        connection.setRequestProperty("apikey", SUPABASE_KEY);
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        connection.setRequestProperty("Accept", "application/json");
-        try (OutputStream output = connection.getOutputStream()) {
-            output.write(body.toString().getBytes("UTF-8"));
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(12000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("apikey", SUPABASE_KEY);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            byte[] request = body.toString().getBytes("UTF-8");
+            connection.setFixedLengthStreamingMode(request.length);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(request);
+            }
+            int status = connection.getResponseCode();
+            InputStream input = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+            String response = readAll(input);
+            if (status < 200 || status >= 300) {
+                String code = "";
+                try { code = new JSONObject(response).optString("error", ""); } catch (Exception ignored) {}
+                throw new RoomApiException(status, code);
+            }
+            return response.isEmpty() ? new JSONObject() : new JSONObject(response);
+        } finally {
+            connection.disconnect();
         }
-        int status = connection.getResponseCode();
-        InputStream input = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-        String response = readAll(input);
-        connection.disconnect();
-        JSONObject parsed = response.isEmpty() ? new JSONObject() : new JSONObject(response);
-        if (status < 200 || status >= 300) {
-            String error = parsed.optString("message", parsed.optString("error", "خطای ارتباط با سرور"));
-            throw new IllegalStateException(error);
-        }
-        return parsed;
     }
 
     private String readAll(InputStream input) throws Exception {
         if (input == null) return "";
-        try (InputStream stream = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = stream.read(buffer)) != -1) {
-                if(output.size()+count>262144)throw new IllegalStateException("Response too large");
-                output.write(buffer, 0, count);
-            }
-            return new String(output.toByteArray(), "UTF-8");
-        }
-    }
-
-    private void fetchIceServers() {
-        List<PeerConnection.IceServer> resolved = new ArrayList<>();
-        try {
-            JSONObject request = new JSONObject();
-            request.put("action", "ice");
-            request.put("room_id", roomId);
-            request.put("participant_token", participantToken);
-            JSONObject response = postFunction(request);
-            JSONArray servers = response.optJSONArray("ice_servers");
-            if (servers != null) {
-                for (int i = 0; i < servers.length(); i++) {
-                    JSONObject server = servers.optJSONObject(i);
-                    if (server == null) continue;
-                    String username = server.optString("username", "");
-                    String credential = server.optString("credential", "");
-                    JSONArray urls = server.optJSONArray("urls");
-                    if (urls != null) {
-                        for (int j = 0; j < urls.length(); j++) {
-                            String url = urls.optString(j, "");
-                            if (url.isEmpty()) continue;
-                            PeerConnection.IceServer.Builder builder = PeerConnection.IceServer.builder(url);
-                            if (!username.isEmpty()) builder.setUsername(username);
-                            if (!credential.isEmpty()) builder.setPassword(credential);
-                            resolved.add(builder.createIceServer());
-                        }
-                    } else {
-                        String url = server.optString("urls", "");
-                        if (!url.isEmpty()) {
-                            PeerConnection.IceServer.Builder builder = PeerConnection.IceServer.builder(url);
-                            if (!username.isEmpty()) builder.setUsername(username);
-                            if (!credential.isEmpty()) builder.setPassword(credential);
-                            resolved.add(builder.createIceServer());
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-
-        configuredIceServers.clear();
-        if (resolved.isEmpty()) {
-            configuredIceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
-            configuredIceServers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
-            notifyStatus("در حال آماده‌سازی مسیر مستقیم صدا...");
-        } else {
-            configuredIceServers.addAll(resolved);
-            notifyStatus("مسیرهای ارتباط صوتی آماده شدند؛ در حال اتصال...");
-        }
+        return new String(com.telefonhooshmand.app.network.JsonApi.readBounded(input, 262144), "UTF-8");
     }
 
     private void connectRealtime() {
@@ -442,15 +393,20 @@ public final class VoiceRoomClient {
             } catch (Exception ignored) {}
             return;
         }
-        if ("hangup".equals(name)) {
-            closed = true;
-            main.removeCallbacks(peerReadyRetry);
-            main.removeCallbacks(realtimeHeartbeat);
-            main.removeCallbacks(roomHeartbeat);
-            main.post(() -> listener.onEnded());
-            disposeRtc();
-            closeSocket();
-        }
+        if ("hangup".equals(name)) endFromRemote();
+    }
+
+    // Called on the main thread: a server-confirmed invalid/closed room must not
+    // retain a live microphone, peer connection, or heartbeat.
+    private void endFromRemote() {
+        if (closed) return;
+        closed = true;
+        main.removeCallbacks(peerReadyRetry);
+        main.removeCallbacks(realtimeHeartbeat);
+        main.removeCallbacks(roomHeartbeat);
+        closeSocket();
+        disposeRtc();
+        listener.onEnded();
     }
 
     private void sendSignal(String name, JSONObject signal) {
@@ -784,7 +740,7 @@ public final class VoiceRoomClient {
         if (message.contains("too_many_attempts")) return "تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید.";
         if (message.contains("invalid_room_code")) return "کد اتصال باید شش رقم باشد.";
         if (message.contains("Failed to connect") || message.contains("timeout")) return "اتصال اینترنت برقرار نیست.";
-        return fallback + " (" + message + ")";
+        return fallback;
     }
 
     private abstract static class SimpleSdpObserver implements SdpObserver {
