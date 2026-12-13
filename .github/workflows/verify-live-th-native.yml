@@ -1,0 +1,51 @@
+name: Live Telefon Hooshmand backend health (non-destructive)
+on:
+  push:
+    branches:
+      - ops/verify-live-supabase-20261213
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify native API responses without touching other projects
+        env:
+          API: https://efibfevyiepkwpnobaro.supabase.co/functions/v1
+          PUBLISHABLE_KEY: sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request,urllib.error
+          url=os.environ["API"]
+          key=os.environ["PUBLISHABLE_KEY"]
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          client=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
+          def probe(slug,payload,allowed):
+              data=json.dumps(payload).encode()
+              req=urllib.request.Request(url+"/"+slug,data=data,headers={
+                  "apikey":key,"Authorization":"Bearer "+key,
+                  "content-type":"application/json","User-Agent":"TelefonHooshmand-HealthCheck/2.1.9"},method="POST")
+              try:
+                  with client.open(req,timeout=25) as response:
+                      status=response.status
+                      body=response.read(32768)
+              except urllib.error.HTTPError as error:
+                  status=error.code
+                  body=error.read(32768)
+              assert status in allowed,(slug,status)
+              result=json.loads(body)
+              assert isinstance(result,dict),(slug,"nonobject_response")
+              print("PASS:",slug,"HTTP",status,flush=True)
+              return result
+          personal=probe("th-personal-codes",{"action":"android_codes"},{200})
+          assert isinstance(personal.get("codes"),list)
+          windows=probe("th-windows",{"action":"latest"},{200})
+          assert "release" in windows
+          invalid_group=probe("th-groups",{"action":"status","token":"0"*64},{403,410})
+          assert invalid_group.get("error") in ("revoked","invalid")
+          invalid_voice=probe("th-voice-room",{"action":"bad-action"},{400})
+          assert isinstance(invalid_voice.get("error"),str)
+          print("PASS: live native backend endpoints respond; no rooms, installers or releases created.",flush=True)
+          PY
