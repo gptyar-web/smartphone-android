@@ -7,6 +7,7 @@ const BRANCH_REF = "refs/heads/main";
 const WORKFLOW_REF = "gptyar-web/smartphone-android/.github/workflows/build-apk.yml@refs/heads/main";
 const OIDC_AUDIENCE = "telefon-hooshmand-release-upload";
 const BUCKET = "telefon-hooshmand-apks";
+const EXPECTED_CERTIFICATE = "826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1";
 const MAX_APK_SIZE = 150 * 1024 * 1024;
 const JWKS = createRemoteJWKSet(new URL("https://token.actions.githubusercontent.com/.well-known/jwks"));
 
@@ -53,7 +54,7 @@ Deno.serve(async (req: Request) => {
     const mode = req.headers.get("x-th-release-mode") ?? "publish";
     const sourceCommit = String(payload.sha ?? "").toLowerCase();
     const certificate = (req.headers.get("x-th-apk-cert-sha256") ?? "").trim().toLowerCase();
-    const expectedCertificate = (Deno.env.get("TH_RELEASE_CERT_SHA256") ?? "").trim().toLowerCase();
+    const expectedCertificate = EXPECTED_CERTIFICATE;
     if (!["stage","publish"].includes(mode) || !/^[0-9a-f]{40}$/.test(sourceCommit)
       || !/^[0-9a-f]{64}$/.test(certificate) || certificate !== expectedCertificate) {
       return json({error:"verified_signing_identity_required"},403);
