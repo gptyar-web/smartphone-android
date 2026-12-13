@@ -271,6 +271,7 @@ public class MainActivity extends Activity {
             lockAuthenticated = resultCode == RESULT_OK;
             updateLockVisibility();
             if (!lockAuthenticated) { finish(); return; }
+            if ("personal_commands".equals(currentPage)) showPersonalCommands();
             loadAnnouncements();
             if(prefs.getBoolean("auto_updates",true))checkForUpdates(false);
         }
@@ -585,6 +586,11 @@ public class MainActivity extends Activity {
         // Never fall back to hardcoded package shortcuts if an administrator disables one.
         final String code = value;
         final String original = enteredNumber.toString();
+        ConnectivityManager network = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (network != null && network.getActiveNetwork() == null) {
+            if (!executePersonalCommand(code)) toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
+            return;
+        }
         runIo(()->{
             try {
                 JSONArray rows = requestJsonArray(SHORTCUTS_URL);
@@ -745,15 +751,29 @@ public class MainActivity extends Activity {
                     if (uri.equals(permission.getUri()) && permission.isReadPermission()) permitted = true;
                 }
                 if (!permitted) throw new SecurityException();
-                try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(uri, "r")) {
-                    if (fd == null) throw new IllegalStateException();
-                }
-                String mime = getContentResolver().getType(uri);
-                Intent intent = new Intent(Intent.ACTION_VIEW);
-                intent.setDataAndType(uri, mime == null ? "*/*" : mime);
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(intent);
-                addHistory(code, "بازکردن فایل شخصی");
+                final long request = commandRequestGeneration;
+                final String original = enteredNumber.toString();
+                runIo(() -> {
+                    try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(uri, "r")) {
+                        if (fd == null) throw new IllegalStateException();
+                        String mime = getContentResolver().getType(uri);
+                        postUi(() -> {
+                            if (!isCurrentCommand(request, original) || isKnownRemoteCode(code)) return;
+                            try {
+                                Intent intent = new Intent(Intent.ACTION_VIEW);
+                                intent.setDataAndType(uri, mime == null ? "*/*" : mime);
+                                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                startActivity(intent);
+                                addHistory(code, "بازکردن فایل شخصی");
+                                enteredNumber.setLength(0);
+                                refreshNumber();
+                            } catch (Exception e) { toast("برنامه‌ای برای بازکردن فایل موجود نیست."); }
+                        });
+                    } catch (Exception e) {
+                        postUi(() -> { if (isCurrentCommand(request, original)) toast("فایل حذف شده یا مجوز خواندن آن لغو شده است."); });
+                    }
+                });
+                return true;
             } else throw new IllegalStateException();
             enteredNumber.setLength(0);
             refreshNumber();
@@ -850,7 +870,7 @@ public class MainActivity extends Activity {
                     && pm.getLaunchIntentForPackage(ri.activityInfo.packageName) != null
                     && seen.add(ri.activityInfo.packageName)) apps.add(ri);
         }
-        apps.sort((a,b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+        java.util.Collections.sort(apps, (a,b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
         android.widget.ArrayAdapter<android.content.pm.ResolveInfo> adapter =
             new android.widget.ArrayAdapter<android.content.pm.ResolveInfo>(this, android.R.layout.simple_list_item_1, apps) {
                 @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
@@ -894,7 +914,7 @@ public class MainActivity extends Activity {
             try (Cursor cursor = getContentResolver().query(uri,
                     new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
                 if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) label = cursor.getString(0);
-            }
+            } catch (Exception ignored) { /* A missing display label must not leak the URI grant. */ }
             if (!savePersonalCommand(code, oldCode, "file", uri.toString(), label)) {
                 JSONObject unused = new JSONObject();
                 unused.put("type","file"); unused.put("target",uri.toString());
