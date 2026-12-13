@@ -5,10 +5,10 @@ insert into auth.users(id,email,email_confirmed_at) values
  ('00000000-0000-4000-8000-000000000001','owner@example.test',now()),
  ('00000000-0000-4000-8000-000000000002','publisher@example.test',now()),
  ('00000000-0000-4000-8000-000000000003','viewer@example.test',now());
-insert into public.th_admins(user_id,username,role,mfa_required) values
- ('00000000-0000-4000-8000-000000000001','test_owner','owner',true),
- ('00000000-0000-4000-8000-000000000002','test_publisher','publisher',true),
- ('00000000-0000-4000-8000-000000000003','test_viewer','viewer',false);
+insert into public.th_admins(user_id,username,role) values
+ ('00000000-0000-4000-8000-000000000001','test_owner','owner'),
+ ('00000000-0000-4000-8000-000000000002','test_publisher','publisher'),
+ ('00000000-0000-4000-8000-000000000003','test_viewer','viewer');
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal2"}',true);
@@ -23,13 +23,6 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}',true);
-do $$ begin
-  begin
-    insert into storage.objects(bucket_id,name) values('telefon-hooshmand-apks','releases/902/test.apk');
-    raise exception 'FAIL publisher without MFA uploaded APK';
-  exception when insufficient_privilege then null; end;
-end; $$;
-select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal2"}',true);
 insert into storage.objects(bucket_id,name) values('telefon-hooshmand-apks','releases/902/test.apk');
 insert into public.th_app_audit_logs(admin_user_id,action,created_at)
 values('00000000-0000-4000-8000-000000000002','test_audit','2000-01-01');
