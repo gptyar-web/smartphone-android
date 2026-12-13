@@ -11,7 +11,7 @@ public final class IranClock {
     private IranClock() {}
 
     public static String format(long epochMillis) {
-        Calendar iran = new GregorianCalendar(TimeZone.getTimeZone("Asia/Tehran"), Locale.ROOT);
+        Calendar iran = new GregorianCalendar(iranZone(epochMillis), Locale.ROOT);
         iran.setTimeInMillis(epochMillis);
         int gy = iran.get(Calendar.YEAR);
         int jy = gy - 621;
@@ -26,6 +26,13 @@ public final class IranClock {
         int date = offset < 186 ? offset % 31 + 1 : (offset - 186) % 30 + 1;
         return String.format(Locale.ROOT, "%04d/%02d/%02d  %02d:%02d", jy, month, date,
                 iran.get(Calendar.HOUR_OF_DAY), iran.get(Calendar.MINUTE));
+    }
+
+    private static TimeZone iranZone(long epochMillis) {
+        // Since 2023 Iran has used UTC+03:30 year-round. Older Android tzdata
+        // may still project obsolete DST rules. Revisit if Iranian law changes.
+        if (epochMillis >= 1672531200000L) return new java.util.SimpleTimeZone(12600000, "Asia/Tehran");
+        return TimeZone.getTimeZone("Asia/Tehran");
     }
 
     private static int daysInGregorianYear(int year) {
