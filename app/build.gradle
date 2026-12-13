@@ -11,7 +11,7 @@ android {
         minSdk 23
         targetSdk 34
         versionCode 220
-        versionName '2.2.0'
+        versionName '2.1.9'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'boolean', 'TH_OFFLINE_TEST', (project.findProperty('thOfflineTest') == 'true' ? 'true' : 'false')
     }
