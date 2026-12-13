@@ -3,6 +3,7 @@ import json, os, time, urllib.request, urllib.error, uuid, secrets
 from urllib.parse import urlparse
 
 base=os.environ["API_URL"].rstrip("/")
+# Release endpoint must reject requests without a verified GitHub OIDC token.
 assert urlparse(base).hostname in ("127.0.0.1","localhost") and urlparse(base).port==54321
 key=os.environ["ANON_KEY"]
 def request(fn,payload,expected=200,raw=False):
@@ -20,6 +21,7 @@ def request(fn,payload,expected=200,raw=False):
 def support(action,**extra):
     return {"action":action,"installation_id":installation,"access_token":token,**extra}
 installation=str(uuid.uuid4())
+assert request("th-ci-release-upload",{},401)["error"]=="missing_github_oidc_token"
 token=secrets.token_hex(32)
 # Wait only for initialization, never repeat a mutating request on failure.
 for i in range(20):
