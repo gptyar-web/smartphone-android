@@ -38,7 +38,7 @@ artifact=pathlib.Path(os.environ["TH_TEST_ARTIFACT"])
 raw=next(artifact.glob("*.exe")).read_bytes()
 sha=hashlib.sha256(raw).hexdigest()
 assert sha==(artifact/"SHA256SUMS").read_text().split()[0]
-meta={"version_name":"1.0.0","version_code":1,"arch":"x64","os":"Windows 10 2004+ / 11",
+meta={"version_name":"2.1.9","version_code":220,"arch":"x64","os":"Windows 10 2004+ / 11",
       "bytes":len(raw),"sha256":sha,"signature":(artifact/"signature.txt").read_text().split()[-1],
       "source_commit":os.environ["GITHUB_SHA"],"release_notes":"Local test"}
 post("/rest/v1/rpc/th_windows_mutate_v1",{"p_action":"register","p_actor":None,"p_body":meta})
