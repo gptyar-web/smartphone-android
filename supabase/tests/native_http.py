@@ -5,6 +5,7 @@ assert base=="http://127.0.0.1:54321"
 def call(action,token,expected=200,raw=None,**data):
     headers={"apikey":os.environ["ANON_KEY"],"content-type":"application/json"}
     payload=json.dumps(dict(action=action,token=token,**data)).encode()
+    if action=="up": headers["x-th-action"]="speed"
     if raw is not None:
         headers.update({"x-th-action":"upload","x-th-metadata":base64.b64encode(payload).decode(),"content-type":"application/octet-stream"})
         payload=raw
@@ -17,9 +18,12 @@ def call(action,token,expected=200,raw=None,**data):
 a,b,c=[secrets.token_hex(32) for i in range(3)]
 room=call("create",a,chat=False)
 code=room["code"]
+assert call("create",a,chat=False)==room  # recover after lost response
 assert len(code)==16 and not call("inspect",b,code=code)["chat"]
 guest=call("join",b,code=code)
 assert call("sync",b)=={"state":"pending"}
+assert call("status",b)["room"]==room["room"]
+assert call("join",b,code=code)==guest
 for action in ("ice","history","download","hand"):call(action,b,403)
 call("accept",a,target=guest["me"])
 call("block",a,value=True)
@@ -31,14 +35,17 @@ s1,s2=str(uuid.uuid4()),str(uuid.uuid4())
 assert call("sync",a,session=s1)["members"][0]["hand"]
 call("lower",a,target=guest["me"])
 assert not any(m["hand"] for m in call("sync",b,session=s2)["members"])
-call("signal",a,session=s1,to=s2,target=guest["me"],data={"test":"offer"})
-assert call("sync",b,session=s2)["signals"][0]["payload"]=={"test":"offer"}
+call("signal",a,403,session=s1,to=s2,target=guest["me"],data={"test":"offer"})
+offer={"key":str(uuid.uuid4()),"sdp":{"type":"offer","sdp":"v=0\r\n"}}
+call("signal",a,session=s1,to=s2,target=guest["me"],data=offer)
+assert call("sync",b,session=s2)["signals"][0]["payload"]==offer
 call("leave",a)
 assert call("sync",b)["state"]=="active"
 assert call("sync",a)["owner"]
 assert call("ice",b)["servers"]
 assert len(call("down",b))==524288
-call("up",b,padding="abc")
+call("up",b,400,padding="abc")
+call("up",b,padding="x"*262144)
 call("upload",a,400,name="bad.jpg",raw=b'bad data')
 file=call("upload",a,name="sample.txt",raw=b'private group file')
 assert call("download",b,id=file["id"])==b'private group file'
