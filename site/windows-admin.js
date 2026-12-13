@@ -13,7 +13,7 @@ export function windowsAdmin({db,url,key,role,toast}){
     }
     const r=await fetch(url+'/functions/v1/th-windows',{method:'POST',headers,body:file||JSON.stringify(info),cache:'no-store',redirect:'error'})
     const body=await r.json()
-    if(!r.ok||body.error)throw Error(({denied:'ورود دومرحله‌ای با نقش مجاز لازم است.',unverified:'فایل باید دقیقاً با خروجی تأییدشدهٔ ساخت ویندوز تطبیق داشته باشد.',
+    if(!r.ok||body.error)throw Error(({denied:'ورود با حساب مدیر دارای نقش مالک یا ناشر لازم است.',unverified:'فایل باید دقیقاً با خروجی تأییدشدهٔ ساخت ویندوز تطبیق داشته باشد.',
       invalid_installer:'فایل نصب ویندوز معتبر نیست.',digest_mismatch:'هش فایل تطبیق ندارد.',rate:'کمی صبر کنید و دوباره تلاش کنید.'})[body.error]||'عملیات انجام نشد. مشخصات و وضعیت نسخه را بررسی کنید.')
     return body
   }
