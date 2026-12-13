@@ -82,7 +82,7 @@ export class Voice {
     if(initiator){
       p.key=crypto.randomUUID()
       await pc.setLocalDescription(await pc.createOffer())
-      await p.send({sdp:pc.localDescription,key:p.key})
+      await p.send({sdp:{type:pc.localDescription.type,sdp:pc.localDescription.sdp},key:p.key})
     }
     return p
   }
@@ -122,7 +122,7 @@ export class Voice {
           p.sender=transceiver.sender
           if(this.track)await p.sender.replaceTrack(this.track)
           await p.pc.setLocalDescription(await p.pc.createAnswer())
-          await p.send({sdp:p.pc.localDescription,key})
+          await p.send({sdp:{type:p.pc.localDescription.type,sdp:p.pc.localDescription.sdp},key})
         }else if(sdp?.type==='answer'&&p.initiator&&key===p.key)await p.pc.setRemoteDescription(sdp)
         else if(candidate)p.queue.push({candidate,key})
         if(p.pc.remoteDescription)for(const q of p.queue.splice(0))if(q.key===p.key)await p.pc.addIceCandidate(q.candidate)
