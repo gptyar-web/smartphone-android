@@ -1,0 +1,110 @@
+name: Windows installer verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'app/**'
+      - 'assets/**'
+  workflow_dispatch:
+    inputs:
+      register:
+        type: boolean
+        default: false
+        description: Register accepted installer for manual upload and publication
+      publish:
+        type: boolean
+        default: false
+        description: Publish after registration and exact commit acceptance
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prepare desktop assets and check native scripts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force native/fonts
+          foreach ($weight in 'Regular','Bold') {
+            Invoke-WebRequest "https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/fonts/ttf/Vazirmatn-$weight.ttf" -OutFile "native/fonts/Vazirmatn-$weight.ttf"
+          }
+          Invoke-WebRequest 'https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/OFL.txt' -OutFile native/fonts/OFL.txt
+          foreach ($script in Get-ChildItem native/*.js) {
+            node --check $script.FullName
+            if ($LASTEXITCODE) {throw 'Script syntax error'}
+          }
+          dotnet build desktop/TelefonHooshmand.csproj -c Release
+      - name: Exercise Windows credentials, build installer, install and launch
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          function Invoke-CheckedProgram($path,$arguments) {
+            $proc=Start-Process $path -ArgumentList $arguments -PassThru
+            if (!$proc.WaitForExit(90000)) { $proc.Kill(); throw "Timed out $path" }
+            if ($proc.ExitCode -ne 0) {throw "Exit $($proc.ExitCode) $path"}
+          }
+          Invoke-CheckedProgram .\bin\Release\net48\TelefonHooshmand.exe '--self-test'
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' Installer.iss
+          if ($LASTEXITCODE) {throw 'Installer build failed'}
+          $file=(Get-ChildItem out/*.exe).FullName
+          $status=(Get-AuthenticodeSignature $file).Status.ToString()
+          if ($status -notin 'Valid','NotSigned') {throw 'Bad signature'}
+          $hash=(Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $file -Leaf)" | Set-Content out/SHA256SUMS -Encoding ascii
+          "Authenticode $status" | Set-Content out/signature.txt
+          Write-Host "SHA256 $hash / $status"
+          $dest="$env:RUNNER_TEMP\Telefon"
+          Invoke-CheckedProgram $file "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=$dest"
+          Invoke-CheckedProgram "$dest\TelefonHooshmand.exe" '--test-window'
+          Invoke-CheckedProgram "$dest\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if (Test-Path "$dest\TelefonHooshmand.exe") {throw 'Uninstall failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-${{ github.sha }}
+          path: desktop/out/
+          if-no-files-found: error
+  register:
+    if: github.ref == 'refs/heads/main' && inputs.register == true
+    needs: package
+    runs-on: ubuntu-latest
+    environment: stable-release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer-${{ github.sha }}
+          path: candidate
+      - name: Require independent acceptance, verify checksum, then register
+        working-directory: candidate
+        env:
+          ACCEPTED: ${{ vars.TH_RELEASE_ACCEPTED_SHA }}
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          test "$ACCEPTED" = "$GITHUB_SHA"
+          for workflow in verify.yml backend-verify.yml android-emulator.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&status=success" |
+              jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha==$sha and .conclusion=="success")' >/dev/null
+          done
+          sha256sum --check SHA256SUMS
+          file=TelefonHooshmand-2.1.9-x64.exe
+          sha=$(sha256sum "$file" | cut -d' ' -f1)
+          sig=$(awk '{print $2}' signature.txt | tr -d '\r')
+          [[ "$sig" = Valid || "$sig" = NotSigned ]]
+          meta=$(jq -nc --arg sha "$sha" --arg sig "$sig" --arg pub "$PUBLISH" \
+            '{sha256:$sha,signature:$sig,version_code:220,version_name:"2.1.9",os:"Windows 10 2004+ / 11",arch:"x64",release_notes:"نسخه مستقل ویندوز، نیازمند WebView2 و ‎.NET Framework 4.8",publish:($pub=="true")}' | base64 -w0)
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=th-windows-register" | jq -er .value)
+          curl -fsS https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-windows \
+            -H "Authorization: Bearer $token" -H "x-th-action: register" -H "x-th-metadata: $meta" \
+            -H 'content-type: application/octet-stream' --data-binary @"$file"
