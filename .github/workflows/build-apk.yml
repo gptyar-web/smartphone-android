@@ -1,6 +1,8 @@
 name: Build Android APK
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       stage:
@@ -151,7 +153,7 @@ jobs:
           retention-days: 30
 
   publish:
-    if: github.ref == 'refs/heads/main' && (inputs.publish == true || inputs.stage == true)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.publish == true || inputs.stage == true)
     needs: build
     runs-on: ubuntu-latest
     environment: stable-release
