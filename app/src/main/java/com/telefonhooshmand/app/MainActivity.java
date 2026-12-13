@@ -52,6 +52,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+import com.telefonhooshmand.app.network.JsonApi;
+import com.telefonhooshmand.app.updates.ReleasePolicy;
+import com.telefonhooshmand.app.security.FileIntegrity;
+import com.telefonhooshmand.app.utils.ActivityWorkers;
+import com.telefonhooshmand.app.storage.BackupStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -73,7 +78,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
-    private static final String SUPABASE_URL = "https://efibfevyiepkwpnobaro.supabase.co";
+    private static final String SUPABASE_URL = BuildConfig.TH_OFFLINE_TEST ? "https://127.0.0.1:1" : "https://efibfevyiepkwpnobaro.supabase.co";
     private static final String SUPABASE_KEY = "sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW";
     private static final String APK_BUCKET = "telefon-hooshmand-apks";
     private static final String SUPPORT_FUNCTION = SUPABASE_URL + "/functions/v1/th-support";
@@ -83,27 +88,64 @@ public class MainActivity extends Activity {
     private static final int REQUEST_INSTALL_PERMISSION = 4103;
     private static final int REQUEST_NOTIFICATIONS = 4105;
     private static final int REQUEST_VOICE_MIC = 4106;
+    private static final int REQUEST_PERSONAL_FILE = 4108;
+    private String pendingPersonalCode, pendingPersonalOldCode;
     private static final String ANNOUNCEMENT_CHANNEL = "telefon_hooshmand_announcements";
 
+    private final JsonApi api = new JsonApi(SUPABASE_URL,SUPABASE_KEY);
+    private final ActivityWorkers workers = new ActivityWorkers();
+    private final java.util.concurrent.ExecutorService downloadWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private void runIo(Runnable task) {
+        if(!workers.submit(task)&&!isDestroyed()&&!isFinishing())toast("درخواست‌های زیادی در حال پردازش است. دوباره تلاش کنید.");
+    }
+    private void postUi(Runnable task) {
+        runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())task.run();});
+    }
     private SharedPreferences prefs;
     private Typeface vazir, vazirBold;
     private final StringBuilder enteredNumber = new StringBuilder();
     private final ArrayList<JSONObject> contacts = new ArrayList<>();
     private JSONArray shortcuts = new JSONArray();
+    private long commandRequestGeneration;
+    private static final String SHORTCUTS_URL = SUPABASE_URL + "/rest/v1/th_app_shortcuts?select=code,package_name,display_name,is_active&is_active=eq.true&order=sort_order.asc";
     private TextView numberDisplay, hintDisplay, creatorDisplay;
     private String creatorName = "";
     private String appDescription = "شماره‌گیر هوشمند با طراحی مشکی و قرمز";
     private boolean supportEnabled = true;
+    private long supportGeneration;
+    private boolean maintenanceActive;
+    private boolean voiceFeatureEnabled=true;
+    private boolean shortcutFeatureEnabled=true;
     private String installId;
     private String supportToken;
     private File pendingUpdateFile;
     private boolean updateDialogShown;
     private boolean installPermissionDialogVisible;
     private boolean infoScreenVisible;
-    private boolean lockPromptShown;
+    private boolean lockPromptShown, appVerified, awaitingDevice, resumed, callException, foregroundAudio;
+    private AppGate gate;
+    private DeviceVault vault;
+    private GroupView group;
+    private boolean checkedMembership;
+    private final Handler gateHandler=new Handler(Looper.getMainLooper());
+    private final Runnable monitorCall=new Runnable(){
+        @Override public void run(){
+            callChanged();
+            if(group!=null||voiceRoomClient!=null)gateHandler.postDelayed(this,2000);
+        }
+    };
+
+    private boolean lockAuthenticated;
+    private boolean installingUpdate;
+    private static final long MAX_APK_BYTES = 150L * 1024 * 1024;
+    private static final java.util.concurrent.atomic.AtomicBoolean DOWNLOAD_ACTIVE = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final int REQUEST_DEVICE_LOCK = 4104;
+    private static final int REQUEST_APK_INSTALL = 4107;
     private String currentPage = "dialer";
     private ToneGenerator toneGenerator;
     private VoiceRoomClient voiceRoomClient;
+    private long voiceGeneration;
+    private long contactsGeneration;
     private EditText voiceCodeInput;
     private TextView voiceStatusView, voiceMicButton, voiceMicStatusView;
     private String activeVoiceCode = "";
@@ -124,6 +166,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("telefon_hooshmand", MODE_PRIVATE);
+        vault=new DeviceVault(this);
+        gate=new AppGate(this,vault);
         boolean hadPreviousInstall = !prefs.getString("install_id", "").isEmpty();
         int lastSeenVersionCode = prefs.getInt("last_seen_version_code", 0);
         try {
@@ -148,8 +192,8 @@ public class MainActivity extends Activity {
         w.setNavigationBarColor(bg());
         w.getDecorView().setSystemUiVisibility(0);
         showDialer();
+        updateLockVisibility();
         loadRemoteSettings();
-        loadCreatorName();
         loadShortcuts();
         recordTelemetry("app_opened", 0, 0, null);
         if (prefs.getBoolean("auto_updates", true)) checkForUpdates(false);
@@ -158,8 +202,8 @@ public class MainActivity extends Activity {
             Handler changesHandler = new Handler(Looper.getMainLooper());
             changesHandler.postDelayed(new Runnable() {
                 @Override public void run() {
-                    if (isFinishing()) return;
-                    if (updateDialogShown) { changesHandler.postDelayed(this, 1500); return; }
+                    if (isFinishing() || isDestroyed()) return;
+                    if ((isLockEnabled()&&!lockAuthenticated) || updateDialogShown) { changesHandler.postDelayed(this, 1500); return; }
                     showWhatsNewDialog(lastSeenVersionCode);
                 }
             }, 1200);
@@ -168,20 +212,107 @@ public class MainActivity extends Activity {
         }
     }
 
+    boolean accessGranted(){return !isLockEnabled()||lockAuthenticated;}
+    private boolean hasLiveCall(){
+        return (group!=null&&group.live())||(voiceRoomClient!=null&&voiceRoomClient.isConnected());
+    }
+    void callChanged(){
+        boolean live=hasLiveCall();
+        if(live&&!foregroundAudio&&resumed&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+            try{
+                androidx.core.content.ContextCompat.startForegroundService(this,new Intent(this,CallService.class));
+                foregroundAudio=true;
+            }catch(RuntimeException e){toast("ادامهٔ صدا در پس‌زمینه ممکن نیست.");}
+        }
+        if(!live&&foregroundAudio){stopService(new Intent(this,CallService.class));foregroundAudio=false;}
+        if(!live&&callException){
+            callException=false;
+            lockAuthenticated=false;appVerified=false;
+            updateLockVisibility();
+            if(resumed)requireAccess();
+        }
+    }
+    private void requireAccess(){
+        if(!resumed||accessGranted()||lockPromptShown||installingUpdate||isFinishing()||isDestroyed())return;
+        if(vault.enabled()&&!appVerified){
+            lockPromptShown=true;
+            gate.verify(true,()->{
+                lockPromptShown=false;appVerified=true;
+                if(!prefs.getBoolean("biometric_lock",false)){
+                    lockAuthenticated=true;updateLockVisibility();restoreMembership();
+                    if("personal_commands".equals(currentPage))showPersonalCommands();
+                    loadAnnouncements();
+                    if(prefs.getBoolean("auto_updates",true))checkForUpdates(false);
+                }else requireAccess();
+            });
+        }else showDeviceLock();
+    }
     @Override protected void onResume() {
-        super.onResume();
-        if (pendingUpdateFile != null && pendingUpdateFile.exists() && canInstallPackages()) {
+        super.onResume();resumed=true;
+        callChanged();updateLockVisibility();requireAccess();restoreMembership();
+        if (accessGranted()&&pendingUpdateFile != null && pendingUpdateFile.exists() && canInstallPackages()) {
             File f = pendingUpdateFile;
             pendingUpdateFile = null;
             installApk(f);
         }
-        if (prefs != null && prefs.getBoolean("biometric_lock", false) && !lockPromptShown) {
-            lockPromptShown = true;
-            showDeviceLock();
+    }
+    @Override protected void onPause() {
+        resumed=false;commandRequestGeneration++;
+        gate.cancel();
+        if(!awaitingDevice)lockPromptShown=false;
+        if(isLockEnabled()){
+            callException=lockAuthenticated&&hasLiveCall();
+            if(!callException){lockAuthenticated=false;if(!awaitingDevice)appVerified=false;}
+            updateLockVisibility();
         }
+        if(!hasLiveCall()&&voiceRoomClient!=null&&voiceRoomClient.isMicEnabled())voiceRoomClient.setMicEnabled(false);
+        super.onPause();
+    }
+    private boolean isLockEnabled() {
+        return prefs!=null&&(prefs.getBoolean("biometric_lock",false)||vault!=null&&vault.enabled());
+    }
+    private void restoreMembership(){
+        if(checkedMembership||!resumed||!accessGranted()||BuildConfig.TH_OFFLINE_TEST)return;
+        checkedMembership=true;
+        runIo(()->{
+            try{
+                String state=vault.read("membership");
+                if(!state.isEmpty()&&!new JSONObject(state).isNull("last")){
+                    postUi(()->{
+                        if(resumed&&accessGranted()&&"dialer".equals(currentPage)&&enteredNumber.length()==0
+                            &&group==null&&!maintenanceActive&&voiceFeatureEnabled&&!updateDialogShown)openGroup();
+                    });
+                }
+            }catch(Exception e){postUi(()->toast("بازگرداندن عضویت محفوظ ممکن نشد."));}
+        });
+    }
+    private void openGroup(){
+        if(!accessGranted())return;
+        if (group!=null) return;
+        currentPage="group";group=new GroupView(this,vault);
+        setContentView(group.web);
+        updateLockVisibility();
+        gateHandler.removeCallbacks(monitorCall);gateHandler.post(monitorCall);
+    }
+    void exitGroup(){
+        GroupView old=group;group=null;
+        if(old!=null)old.destroy();
+        showVoiceRoomMenu();
+        callChanged();
+        updateLockVisibility();
+    }
+
+    private void updateLockVisibility() {
+        View content = findViewById(android.R.id.content);
+        boolean locked = isLockEnabled() && !lockAuthenticated;
+        if (isLockEnabled()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (content != null) content.setVisibility(locked ? View.INVISIBLE : View.VISIBLE);
     }
 
     @Override public void onBackPressed() {
+        if(!accessGranted())return;
+        if(group!=null){group.web.evaluateJavascript("document.getElementById('back').click()",null);return;}
         if (currentPage != null && currentPage.startsWith("voice_")) {
             confirmLeaveVoiceRoom();
         } else if ("support_thread".equals(currentPage)) {
@@ -198,6 +329,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if(group!=null)group.result(requestCode,resultCode,data);
+        if (requestCode == REQUEST_PERSONAL_FILE) {
+            handlePersonalFileResult(resultCode, data);
+            return;
+        }
         if (requestCode == REQUEST_RESTORE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             restoreBackup(data.getData());
         }
@@ -210,18 +346,25 @@ public class MainActivity extends Activity {
                 showInstallPermissionGuide();
             }
         }
-        if (requestCode == 4104) {
-            if (resultCode != RESULT_OK) {
-                lockPromptShown = false;
-                finish();
-                return;
-            }
-            lockPromptShown = true;
+        if (requestCode == REQUEST_DEVICE_LOCK) {
+            if(!awaitingDevice)return;
+            awaitingDevice=false;lockPromptShown = false;
+            lockAuthenticated = resultCode == RESULT_OK && (!vault.enabled()||appVerified);
+            updateLockVisibility();
+            if (!lockAuthenticated) { finish(); return; }
+            if ("personal_commands".equals(currentPage)) showPersonalCommands();
+            loadAnnouncements();
+            if(prefs.getBoolean("auto_updates",true))checkForUpdates(false);
+        }
+        if (requestCode == REQUEST_APK_INSTALL) {
+            installingUpdate = false;
+            updateDialogShown = false;
         }
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if(group!=null)group.permission(requestCode,results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED);
         if (requestCode == REQUEST_VOICE_MIC) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
                 if (voiceRoomClient != null && "voice_call".equals(currentPage)) voiceRoomClient.setMicEnabled(true);
@@ -343,8 +486,7 @@ public class MainActivity extends Activity {
         return s;
     }
     private String asciiDigits(String s) {
-        return s.replace('۰','0').replace('۱','1').replace('۲','2').replace('۳','3').replace('۴','4').replace('۵','5').replace('۶','6').replace('۷','7').replace('۸','8').replace('۹','9')
-                .replace('٠','0').replace('١','1').replace('٢','2').replace('٣','3').replace('٤','4').replace('٥','5').replace('٦','6').replace('٧','7').replace('٨','8').replace('٩','9');
+        return DialerInput.normalizeDigits(s);
     }
 
     private void showDialer() {
@@ -371,6 +513,26 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView version = text("نسخه " + BuildConfig.VERSION_NAME, 10, muted(), false);
         titleBox.addView(version);
+        TextView iranClock = text("", 11, muted(), false);
+        iranClock.setGravity(Gravity.RIGHT);
+        iranClock.setTextDirection(View.TEXT_DIRECTION_RTL);
+        final Runnable refreshIranClock = new Runnable() {
+            @Override public void run() {
+                if (!iranClock.isAttachedToWindow()) return;
+                long now = System.currentTimeMillis();
+                try {
+                    iranClock.setText("ساعت ایران: " + displayDigits(IranClock.format(now)));
+                } catch (IllegalArgumentException ex) {
+                    iranClock.setText("تاریخ دستگاه معتبر نیست");
+                }
+                iranClock.postDelayed(this, 60000L - ((now % 60000L + 60000L) % 60000L));
+            }
+        };
+        iranClock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { refreshIranClock.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { iranClock.removeCallbacks(refreshIranClock); }
+        });
+        titleBox.addView(iranClock);
         header.addView(titleBox);
         root.addView(header);
         View accent = new View(this);
@@ -424,6 +586,8 @@ public class MainActivity extends Activity {
                 button.setOnClickListener(v -> onKeyPressed(k));
                 button.setOnLongClickListener(v -> {
                     if ("⌫".equals(k)) { enteredNumber.setLength(0); refreshNumber(); return true; }
+                    if ("0".equals(k)) { onKeyPressed("+"); return true; }
+                    if ("*".equals(k)) { onKeyPressed("#"); return true; }
                     return false;
                 });
             }
@@ -434,8 +598,10 @@ public class MainActivity extends Activity {
         actions.setGravity(Gravity.CENTER);
         TextView call = actionButton("تماس عادی", true, this::dialEnteredNumber);
         actions.addView(call, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        TextView command = actionButton("اجرای فرمان", false, this::executeEnteredCommand);
+        actions.addView(command, new LinearLayout.LayoutParams(0, dp(48), 1f));
         TextView clear = actionButton("پاک‌کردن", false, () -> { enteredNumber.setLength(0); refreshNumber(); });
-        LinearLayout.LayoutParams clearP = new LinearLayout.LayoutParams(dp(112), dp(48));
+        LinearLayout.LayoutParams clearP = new LinearLayout.LayoutParams(0, dp(48), 1f);
         clearP.rightMargin = dp(8);
         actions.addView(clear, clearP);
         LinearLayout.LayoutParams actionP = new LinearLayout.LayoutParams(-1, dp(52));
@@ -444,13 +610,14 @@ public class MainActivity extends Activity {
         return root;
     }
     private void onKeyPressed(String key) {
+        commandRequestGeneration++;
         if ("⌫".equals(key)) {
             if (enteredNumber.length() > 0) enteredNumber.deleteCharAt(enteredNumber.length() - 1);
             refreshNumber();
             return;
         }
-        if (!key.matches("[0-9*#]")) return;
-        enteredNumber.append(key);
+        key = asciiDigits(key);
+        if (!DialerInput.appendKey(enteredNumber, key)) return;
         refreshNumber();
         if (prefs.getBoolean("vibration", true)) {
             try {
@@ -467,28 +634,89 @@ public class MainActivity extends Activity {
                 toneGenerator.startTone(ToneGenerator.TONE_DTMF_0 + (key.charAt(0) >= '0' && key.charAt(0) <= '9' ? key.charAt(0) - '0' : 0), 65);
             } catch (Exception ignored) {}
         }
-        String value = enteredNumber.toString();
+    }
+
+    private boolean isEmergencyNumber(String number) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.telephony.TelephonyManager tm = getSystemService(android.telephony.TelephonyManager.class);
+                if (tm != null && tm.isEmergencyNumber(number)) return true;
+            }
+        } catch (RuntimeException ignored) { /* Fall back to the legacy platform detector. */ }
+        return android.telephony.PhoneNumberUtils.isEmergencyNumber(number);
+    }
+
+    private void executeEnteredCommand() {
+        if (!accessGranted()) return;
+        final long request = ++commandRequestGeneration;
+        String value = asciiDigits(enteredNumber.toString()).trim();
+        if (value.isEmpty()) { toast("ابتدا کد فرمان را وارد کنید."); return; }
+        // A bare emergency number always opens the system dialer. An explicit * prefix
+        // disambiguates legacy numeric commands that overlap emergency numbers.
+        if (DialerInput.shouldDialEmergency(value, this::isEmergencyNumber)) { dialEnteredNumber(); return; }
+        value = DialerInput.commandCode(value, this::isEmergencyNumber);
         if ("1395".equals(value)) {
+            if(maintenanceActive||!voiceFeatureEnabled){toast("مکالمه صوتی موقتاً در دسترس نیست.");return;}
             addHistory(value, "ورود به مکالمه بی‌سیم");
             enteredNumber.setLength(0);
             refreshNumber();
             showVoiceRoomMenu();
             return;
         }
-        String packageName = findShortcut(value);
-        if (packageName != null) launchTarget(packageName, value);
-        else executeSystemCommand(value);
+        if (isBuiltInCommand(value)) { executeSystemCommand(value); return; }
+        if (!value.matches("[0-9*#]{1,12}")) { toast("کد فرمان نامعتبر است."); return; }
+        // Remote commands are authoritative only after a fresh server response.
+        // Never fall back to hardcoded package shortcuts if an administrator disables one.
+        final String code = value;
+        final String original = enteredNumber.toString();
+        ConnectivityManager network = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (network != null && network.getActiveNetwork() == null) {
+            if (!executePersonalCommand(code)) toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
+            return;
+        }
+        runIo(()->{
+            try {
+                JSONArray rows = loadReservedShortcuts(false);
+                postUi(() -> {
+                    if (!isCurrentCommand(request, original)) return;
+                    rememberRemoteReservations(rows);
+                    if (isKnownRemoteCode(code)) {
+                        if (personalCommands().has(code)) toast("این کد شخصی با فرمان سامانه تداخل دارد؛ آن را تغییر دهید.");
+                        String packageName = findShortcut(code);
+                        if (maintenanceActive || !shortcutFeatureEnabled || packageName == null) toast("کد سامانه موقتاً غیرفعال یا غیرمجاز است.");
+                        else launchTarget(packageName, code);
+                    } else if (!executePersonalCommand(code)) {
+                        toast("کد فرمان فعال یا مجاز نیست.");
+                    }
+                });
+            } catch (Exception e) {
+                postUi(() -> {
+                    if (!isCurrentCommand(request, original)) return;
+                    if (!executePersonalCommand(code)) toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
+                });
+            }
+        });
     }
+
+    private boolean isCurrentCommand(long request, String original) {
+        return request == commandRequestGeneration && !isFinishing() && !isDestroyed()
+                && (!isLockEnabled() || lockAuthenticated)
+                && "dialer".equals(currentPage) && original.equals(enteredNumber.toString());
+    }
+
+    private boolean isBuiltInCommand(String code) {
+        return "1395".equals(code) || (code.matches("1(?:0[0-9]|1[1-9]|2[0-7])"));
+    }
+
     private String findShortcut(String code) {
+        if (isBuiltInCommand(code)) return null;
         for (int i = 0; i < shortcuts.length(); i++) {
             JSONObject item = shortcuts.optJSONObject(i);
-            if (item != null && item.optBoolean("is_active", true) && code.equals(item.optString("code"))) {
+            if (item != null && item.optBoolean("is_active", false) && code.equals(item.optString("code"))) {
                 String pkg = item.optString("package_name", "");
                 if (isAllowedPackage(pkg)) return pkg;
             }
         }
-        if ("110".equals(code)) return "com.gptyar.application";
-        if ("86".equals(code)) return "com.activision.callofduty.shooter";
         return null;
     }
     private boolean isAllowedPackage(String pkg) {
@@ -541,7 +769,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
     private void showMenuDialog() {
-        String[] options = {"راهنمای کدهای دستوری", "تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی"};
+        if (!accessGranted()) return;
+        String[] options = {"راهنمای کدهای دستوری", "تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی", "کدهای شخصی برنامه و فایل"};
         new AlertDialog.Builder(this).setTitle("تلفن هوشمند").setItems(options, (d, which) -> {
             switch (which) {
                 case 0: showCommandGuide(); break;
@@ -553,10 +782,284 @@ public class MainActivity extends Activity {
                 case 6: showSupportScreen(); break;
                 case 7: showAnnouncementsScreen(); break;
                 case 8: checkForUpdates(true); break;
+                case 9: showPersonalCommands(); break;
             }
         }).show();
     }
 
+
+
+    private JSONObject personalCommands() {
+        try { return new JSONObject(prefs.getString("personal_commands_v1", "{}")); }
+        catch (Exception e) { return new JSONObject(); }
+    }
+
+    private boolean isKnownRemoteCode(String code) {
+        try {
+            JSONArray a = new JSONArray(prefs.getString("personal_remote_reserved_v1", "[]"));
+            for (int i = 0; i < a.length(); i++) if (code.equals(a.optString(i))) return true;
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private JSONArray loadReservedShortcuts(boolean registering) throws Exception {
+        JSONArray active=requestJsonArray(SHORTCUTS_URL);
+        JSONObject request=new JSONObject().put("action","android_codes");
+        JSONArray all;
+        try{all=api.post(SUPABASE_URL+"/functions/v1/th-personal-codes",request).getJSONArray("codes");}
+        catch(Exception unavailable){
+            if(registering)throw unavailable;
+            all=new JSONArray(prefs.getString("personal_remote_reserved_v1","[]"));
+        }
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
+        for(int i=0;i<active.length();i++)seen.add(active.getJSONObject(i).getString("code"));
+        for(int i=0;i<all.length();i++){
+            String code=all.getString(i);
+            if(seen.add(code))active.put(new JSONObject().put("code",code).put("is_active",false));
+        }
+        return active;
+    }
+
+    private void rememberRemoteReservations(JSONArray rows) {
+        shortcuts = rows;
+        JSONArray codes = new JSONArray();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && row.optString("code").matches("[0-9*#]{1,12}")) codes.put(row.optString("code"));
+        }
+        prefs.edit().putString("personal_remote_reserved_v1", codes.toString()).apply();
+    }
+
+    private boolean executePersonalCommand(String code) {
+        JSONObject entry = personalCommands().optJSONObject(code);
+        if (entry == null) return false;
+        if (!PersonalCommandPolicy.mayUseLocal(code, this::isEmergencyNumber, isKnownRemoteCode(code), true)) {
+            toast("این کد با فرمان سامانه یا شماره اضطراری تداخل دارد؛ آن را تغییر دهید.");
+            return true;
+        }
+        if (isLockEnabled() && !lockAuthenticated) return true;
+        try {
+            if ("app".equals(entry.optString("type"))) {
+                String pkg = entry.optString("target");
+                Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (intent == null || getPackageName().equals(pkg)) throw new IllegalStateException();
+                startActivity(intent);
+                addHistory(code, "اجرای برنامه شخصی");
+            } else if ("file".equals(entry.optString("type"))) {
+                Uri uri = Uri.parse(entry.optString("target"));
+                if (!"content".equals(uri.getScheme())) throw new SecurityException();
+                boolean permitted = false;
+                for (android.content.UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+                    if (uri.equals(permission.getUri()) && permission.isReadPermission()) permitted = true;
+                }
+                if (!permitted) throw new SecurityException();
+                final long request = commandRequestGeneration;
+                final String original = enteredNumber.toString();
+                runIo(() -> {
+                    try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(uri, "r")) {
+                        if (fd == null) throw new IllegalStateException();
+                        String mime = getContentResolver().getType(uri);
+                        postUi(() -> {
+                            if (!isCurrentCommand(request, original) || isKnownRemoteCode(code)) return;
+                            try {
+                                Intent intent = new Intent(Intent.ACTION_VIEW);
+                                intent.setDataAndType(uri, mime == null ? "*/*" : mime);
+                                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                startActivity(intent);
+                                addHistory(code, "بازکردن فایل شخصی");
+                                enteredNumber.setLength(0);
+                                refreshNumber();
+                            } catch (Exception e) { toast("برنامه‌ای برای بازکردن فایل موجود نیست."); }
+                        });
+                    } catch (Exception e) {
+                        postUi(() -> { if (isCurrentCommand(request, original)) toast("فایل حذف شده یا مجوز خواندن آن لغو شده است."); });
+                    }
+                });
+                return true;
+            } else throw new IllegalStateException();
+            enteredNumber.setLength(0);
+            refreshNumber();
+        } catch (Exception e) {
+            toast("برنامه یا فایل مقصد در دسترس نیست؛ مجوز و مقصد را بررسی کنید.");
+        }
+        return true;
+    }
+
+    private void showPersonalCommands() {
+        if (isLockEnabled() && !lockAuthenticated) return;
+        currentPage = "personal_commands";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "کدهای شخصی");
+        LinearLayout list = column(scroll(root));
+        addText(list, "کدهای ثبت‌شده فقط روی همین دستگاه ذخیره می‌شوند. فرمان سامانه و شماره اضطراری همیشه اولویت دارند.", 13, muted(), false);
+        addButton(list, "افزودن کد برنامه", true, () -> promptPersonalCode("app", null));
+        addButton(list, "افزودن کد فایل", false, () -> promptPersonalCode("file", null));
+        JSONObject entries = personalCommands();
+        java.util.ArrayList<String> codes = new java.util.ArrayList<>();
+        Iterator<String> keys = entries.keys();
+        while (keys.hasNext()) codes.add(keys.next());
+        java.util.Collections.sort(codes);
+        for (String code : codes) {
+            JSONObject entry = entries.optJSONObject(code);
+            if (entry == null) continue;
+            String type = entry.optString("type");
+            String label = entry.optString("label", entry.optString("target"));
+            addButton(list, displayDigits(code) + " · " + label + (isKnownRemoteCode(code) ? " (تداخل با سامانه)" : ""), false,
+                () -> new AlertDialog.Builder(this).setTitle(label)
+                    .setItems(new String[]{"ویرایش کد و مقصد", "حذف"}, (d, w) -> {
+                        if (w == 0) promptPersonalCode(type, code);
+                        else new AlertDialog.Builder(this).setTitle("حذف کد؟")
+                            .setPositiveButton("حذف", (dd, ww) -> deletePersonalCommand(code))
+                            .setNegativeButton("انصراف", null).show();
+                    }).show());
+        }
+        setContentView(root);
+        updateLockVisibility();
+    }
+
+    private void deletePersonalCommand(String code) {
+        if (isLockEnabled() && !lockAuthenticated) return;
+        JSONObject entries = personalCommands();
+        JSONObject old = entries.optJSONObject(code);
+        entries.remove(code);
+        if (prefs.edit().putString("personal_commands_v1", entries.toString()).commit()) {
+            releaseUnusedFileGrant(old, entries);
+            showPersonalCommands();
+        } else toast("ذخیره تغییر ناموفق بود.");
+    }
+
+    private void promptPersonalCode(String type, String oldCode) {
+        if (!accessGranted() || !resumed) return;
+        if (!"app".equals(type) && !"file".equals(type)) return;
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+        if (oldCode != null) input.setText(oldCode);
+        new AlertDialog.Builder(this).setTitle("کد دستوری دلخواه").setView(input)
+            .setPositiveButton("ادامه", (d,w) -> {
+                String code = asciiDigits(input.getText().toString()).trim();
+                if (!PersonalCommandPolicy.valid(code, this::isEmergencyNumber) ||
+                        (personalCommands().has(code) && !code.equals(oldCode))) {
+                    toast("کد نامعتبر، رزروشده یا تکراری است."); return;
+                }
+                // New registrations require a fresh authoritative server response.
+                runIo(() -> {
+                    try {
+                        JSONArray rows = loadReservedShortcuts(true);
+                        postUi(() -> {
+                            if (!"personal_commands".equals(currentPage) || (isLockEnabled() && !lockAuthenticated)) return;
+                            rememberRemoteReservations(rows);
+                            if (isKnownRemoteCode(code) || (personalCommands().has(code) && !code.equals(oldCode))) {
+                                toast("کد قبلاً رزرو شده است."); return;
+                            }
+                            if ("app".equals(type)) choosePersonalApp(code, oldCode);
+                            else choosePersonalFile(code, oldCode);
+                        });
+                    } catch (Exception e) { postUi(() -> toast("برای ثبت یا ویرایش کد، اتصال به سامانه لازم است.")); }
+                });
+            }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void choosePersonalApp(String code, String oldCode) {
+        PackageManager pm = getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN);
+        launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+        java.util.List<android.content.pm.ResolveInfo> results = pm.queryIntentActivities(launcher, 0);
+        java.util.ArrayList<android.content.pm.ResolveInfo> apps = new java.util.ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (android.content.pm.ResolveInfo ri : results) {
+            if (ri.activityInfo != null && !getPackageName().equals(ri.activityInfo.packageName)
+                    && pm.getLaunchIntentForPackage(ri.activityInfo.packageName) != null
+                    && seen.add(ri.activityInfo.packageName)) apps.add(ri);
+        }
+        java.util.Collections.sort(apps, (a,b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+        android.widget.ArrayAdapter<android.content.pm.ResolveInfo> adapter =
+            new android.widget.ArrayAdapter<android.content.pm.ResolveInfo>(this, android.R.layout.simple_list_item_1, apps) {
+                @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                    android.content.pm.ResolveInfo app = getItem(position);
+                    TextView item = (TextView) super.getView(position, convertView, parent);
+                    item.setText(app.loadLabel(pm));
+                    android.graphics.drawable.Drawable icon = app.loadIcon(pm);
+                    if (icon != null) icon.setBounds(0,0,dp(36),dp(36));
+                    item.setCompoundDrawablesRelative(icon,null,null,null);
+                    item.setCompoundDrawablePadding(dp(12));
+                    return item;
+                }
+            };
+        if (apps.isEmpty()) { toast("برنامه قابل اجرا یافت نشد."); return; }
+        new AlertDialog.Builder(this).setTitle("انتخاب یک برنامه").setAdapter(adapter, (d,w) -> {
+            android.content.pm.ResolveInfo app = apps.get(w);
+            savePersonalCommand(code, oldCode, "app", app.activityInfo.packageName, app.loadLabel(pm).toString());
+        }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void choosePersonalFile(String code, String oldCode) {
+        pendingPersonalCode = code;
+        pendingPersonalOldCode = oldCode;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(intent, REQUEST_PERSONAL_FILE); }
+        catch (Exception e) { pendingPersonalCode = null; pendingPersonalOldCode = null; toast("انتخاب فایل ممکن نیست."); }
+    }
+
+    private void handlePersonalFileResult(int result, Intent data) {
+        String code = pendingPersonalCode, oldCode = pendingPersonalOldCode;
+        pendingPersonalCode = null; pendingPersonalOldCode = null;
+        if (code == null || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (!"content".equals(uri.getScheme())) { toast("فایل معتبر نیست."); return; }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            String label = "فایل انتخاب‌شده";
+            try (Cursor cursor = getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) label = cursor.getString(0);
+            } catch (Exception ignored) { /* A missing display label must not leak the URI grant. */ }
+            if (!savePersonalCommand(code, oldCode, "file", uri.toString(), label)) {
+                JSONObject unused = new JSONObject();
+                unused.put("type","file"); unused.put("target",uri.toString());
+                releaseUnusedFileGrant(unused, personalCommands());
+            }
+        } catch (Exception e) { toast("مجوز ماندگار خواندن فایل داده نشد."); }
+    }
+
+    private boolean savePersonalCommand(String code, String oldCode, String type, String target, String label) {
+        if (target == null || target.isEmpty() || target.length()>4096 || label==null || label.length()>512 ||
+            (!"app".equals(type) && !"file".equals(type)) ||
+            ("file".equals(type) && !"content".equals(Uri.parse(target).getScheme())) ||
+            ("app".equals(type) && !target.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+"))) return false;
+        JSONObject entries = personalCommands();
+        if (!PersonalCommandPolicy.valid(code, this::isEmergencyNumber) || isKnownRemoteCode(code)
+                || (entries.has(code) && !code.equals(oldCode))) {
+            toast("کد رزروشده یا تکراری است."); return false;
+        }
+        try {
+            JSONObject old = oldCode == null ? null : entries.optJSONObject(oldCode);
+            JSONObject entry = new JSONObject();
+            entry.put("type", type); entry.put("target", target); entry.put("label", label);
+            if (oldCode != null) entries.remove(oldCode);
+            entries.put(code, entry);
+            if (!prefs.edit().putString("personal_commands_v1", entries.toString()).commit()) throw new IllegalStateException();
+            releaseUnusedFileGrant(old, entries);
+            if ("personal_commands".equals(currentPage) && (!isLockEnabled() || lockAuthenticated)) showPersonalCommands();
+            return true;
+        } catch (Exception e) { toast("ذخیره کد ممکن نیست."); return false; }
+    }
+
+    private void releaseUnusedFileGrant(JSONObject old, JSONObject entries) {
+        if (old == null || !"file".equals(old.optString("type"))) return;
+        String target = old.optString("target");
+        Iterator<String> keys = entries.keys();
+        while (keys.hasNext()) {
+            JSONObject entry = entries.optJSONObject(keys.next());
+            if (entry != null && "file".equals(entry.optString("type")) && target.equals(entry.optString("target"))) return;
+        }
+        try { getContentResolver().releasePersistableUriPermission(Uri.parse(target), Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (Exception ignored) {}
+    }
 
     private void addCommandGuideRow(LinearLayout list, String code, String title, String detail) {
         LinearLayout row = new LinearLayout(this);
@@ -585,29 +1088,21 @@ public class MainActivity extends Activity {
         addHeader(root, "راهنمای کدهای دستوری");
         ScrollView sc = scroll(root);
         LinearLayout list = column(sc);
-        addText(list, "با واردکردن کامل هر کد، فرمان مربوط به آن بلافاصله اجرا می‌شود. برای دیدن کدهای اختصاصی، اتصال اینترنت لازم است.", 11, muted(), false);
+        addText(list, "پس از واردکردن کد، دکمه اجرای فرمان را بزنید. شماره اضطراری بدون پیشوند به شماره‌گیر سیستم منتقل می‌شود؛ برای اجرای فرمانی که با شماره اضطراری مشترک است، ابتدا * را وارد کنید. نگه‌داشتن ۰ برای + و * برای # است. برای دیدن کدهای اختصاصی، اتصال اینترنت لازم است.", 11, muted(), false);
         addGap(list, 8);
         ArrayList<String> shown = new ArrayList<>();
         for (int i = 0; i < shortcuts.length(); i++) {
             JSONObject item = shortcuts.optJSONObject(i);
-            if (item == null || !item.optBoolean("is_active", true)) continue;
+            if (item == null || !item.optBoolean("is_active", false)) continue;
             String code = item.optString("code", "");
             String pkg = item.optString("package_name", "");
             String name = item.optString("display_name", "اجرای برنامه");
-            if (!code.matches("[0-9*#]{1,12}") || !isAllowedPackage(pkg) || shown.contains(code)) continue;
+            if (!code.matches("[0-9*#]{1,12}") || isBuiltInCommand(code) || !isAllowedPackage(pkg) || shown.contains(code)) continue;
             addCommandGuideRow(list, code, name, "اجرای برنامه نصب‌شده · " + pkg);
             shown.add(code);
         }
-        if (!shown.contains("110")) {
-            addCommandGuideRow(list, "110", "اجرای GPTYAR", "بازکردن برنامه GPTYAR");
-            shown.add("110");
-        }
-        if (!shown.contains("86")) {
-            addCommandGuideRow(list, "86", "اجرای Call of Duty", "بازکردن بازی Call of Duty Mobile");
-            shown.add("86");
-        }
         if (!shown.contains("1395")) {
-            addCommandGuideRow(list, "1395", "مکالمه بی‌سیم دو نفره", "ورود به بخش مکالمه؛ ساخت اتاق یا پیوستن با کد شش‌رقمی");
+            addCommandGuideRow(list, "1395", "مکالمه بی‌سیم", "اتاق دائمی گروهی یا مکالمه دو نفره");
             shown.add("1395");
         }
         String[][] commands = {
@@ -738,6 +1233,7 @@ public class MainActivity extends Activity {
                 intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MAPS);
                 action = "اجرای برنامه نقشه"; break;
             default:
+                toast("کد فرمان شناخته نشد.");
                 return;
         }
         addHistory(code, action);
@@ -792,7 +1288,9 @@ public class MainActivity extends Activity {
         addHeader(root, "مکالمه بی‌سیم");
         ScrollView sc = scroll(root);
         LinearLayout c = column(sc);
-        addText(c, "با یک نفر دیگر اتاق صوتی خصوصی بسازید. هر دو گوشی باید به یک شبکه Wi-Fi یا نقطه اتصال همراه متصل باشند و اینترنت فعال داشته باشند. برای ورود به این بخش، کد 1395 را در شماره‌گیر وارد کنید.", 13, muted(), false);
+        addButton(c,"اتاق‌های دائمی و گروهی",true,this::openGroup);
+        addGap(c,14);
+        addText(c, "با یک نفر دیگر اتاق صوتی دو نفره بسازید. هر دو دستگاه به اینترنت نیاز دارند، اما لازم نیست در یک شبکه Wi-Fi باشند. کد 1395 را وارد کنید و دکمه اجرای فرمان را بزنید.", 13, muted(), false);
         addGap(c, 12);
         addButton(c, "ساخت اتاق جدید و دریافت کد", true, this::startVoiceRoomCreate);
         addButton(c, "ورود به اتاق با کد اتصال", false, this::showVoiceJoinScreen);
@@ -803,44 +1301,56 @@ public class MainActivity extends Activity {
     }
 
     private void initVoiceRoomClient() {
+        gateHandler.removeCallbacks(monitorCall);gateHandler.post(monitorCall);
+        final long generation=++voiceGeneration;
         if (voiceRoomClient != null) voiceRoomClient.leave();
         voiceRoomClient = new VoiceRoomClient(this, new VoiceRoomClient.Listener() {
             @Override public void onRoomCreated(String code) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 activeVoiceCode = code;
                 showVoiceWaitingScreen(code, "کد را برای نفر دوم بفرستید.");
             }
             @Override public void onRoomJoined() {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 showVoiceCallScreen("به اتاق متصل شدی؛ منتظر برقراری ارتباط صوتی...");
             }
             @Override public void onPeerReady() {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 showVoiceCallScreen("نفر دوم متصل شد؛ در حال برقراری تماس...");
             }
             @Override public void onCallConnected() {
-                showVoiceCallScreen("ارتباط صوتی برقرار است.");
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
+                callChanged();showVoiceCallScreen("ارتباط صوتی برقرار است.");
             }
             @Override public void onStatus(String message) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 if (voiceStatusView != null) voiceStatusView.setText(message);
             }
             @Override public void onMicChanged(boolean enabled) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 updateVoiceMicUi(enabled);
             }
             @Override public void onError(String message) {
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
                 if (voiceStatusView != null) voiceStatusView.setText(message);
                 toast(message);
             }
             @Override public void onEnded() {
-                voiceRoomClient = null;
+                if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
+                voiceRoomClient = null;callChanged();
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 voiceStatusView = null;
                 voiceMicButton = null;
                 voiceMicStatusView = null;
                 showDialer();
-                toast("مکالمه توسط طرف مقابل پایان یافت.");
+                updateLockVisibility();
+                toast("ارتباط مکالمه پایان یافت.");
             }
         });
     }
 
     private void startVoiceRoomCreate() {
+        if(maintenanceActive||!voiceFeatureEnabled){toast("مکالمه صوتی موقتاً در دسترس نیست.");return;}
         initVoiceRoomClient();
         activeVoiceCode = "";
         showVoiceWaitingScreen("", "در حال ساخت اتاق و دریافت کد اتصال...");
@@ -979,10 +1489,12 @@ public class MainActivity extends Activity {
     }
 
     private void finishVoiceRoom() {
+        voiceGeneration++;
         if (voiceRoomClient != null) {
             voiceRoomClient.leave();
             voiceRoomClient = null;
         }
+        callChanged();
         voiceStatusView = null;
         voiceMicButton = null;
         voiceMicStatusView = null;
@@ -993,16 +1505,7 @@ public class MainActivity extends Activity {
     }
 
     private void showWhatsNewDialog(int previousVersionCode) {
-        String message = "مکالمه صوتی بی‌سیم دو نفره با کد دستوری 1395 برای ورود به بخش مکالمه اضافه شد.\n\n"
-                + "• ساخت اتاق خصوصی و دریافت کد شش‌رقمی\n"
-                + "• پیوستن نفر دوم با واردکردن کد اتصال\n"
-                + "• انتقال صدای زنده با WebRTC\n"
-                + "• دکمه قرمز بزرگ برای روشن و خاموش‌کردن میکروفون\n"
-                + "• درخواست مجوز میکروفون فقط هنگام روشن‌کردن آن\n"
-                + "• راهنمای تنظیمات در صورت رد مجوز میکروفون\n"
-                + "• پایان امن مکالمه و بستن اتاق\n"
-                + "• نمایش این گزارش فقط یک‌بار پس از بروزرسانی\n\n"
-                + "برای مکالمه، هر دو گوشی را به یک Wi-Fi یا نقطه اتصال همراه با اینترنت وصل کنید.";
+        String message = "ساعت ایران و تاریخ شمسی، فرمان‌های شخصی برنامه و فایل، قفل محلی و اتاق‌های گروهی از بخش ۱۳۹۵ اضافه شده‌اند. تماس دونفره همچنان در دسترس است.";
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("تغییرات نسخه " + BuildConfig.VERSION_NAME)
                 .setMessage(message)
@@ -1014,6 +1517,13 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        gateHandler.removeCallbacksAndMessages(null);gate.close();
+        if(group!=null){group.destroy();group=null;}
+        if(foregroundAudio)stopService(new Intent(this,CallService.class));
+        workers.close();
+        downloadWorker.shutdown();
+        voiceGeneration++;
+        contactsGeneration++;
         if (voiceRoomClient != null) {
             voiceRoomClient.leave();
             voiceRoomClient = null;
@@ -1057,6 +1567,9 @@ public class MainActivity extends Activity {
         addSwitch(c, "دانلود بروزرسانی فقط با Wi-Fi", "برای کنترل مصرف اینترنت", "wifi_only", false, v -> {});
         addSwitch(c, "بررسی خودکار بروزرسانی", "بررسی نسخه جدید هنگام اجرای برنامه", "auto_updates", true, v -> {});
         addSwitch(c, "کانال آزمایشی Beta", "دریافت نسخه‌های آزمایشی در صورت انتشار", "beta_channel", false, v -> {});
+        addButton(c,vault.enabled()?"تغییر یا حذف قفل برنامه":"پین، الگو یا گذرواژه برنامه",false,()->gate.configure(()->{
+            appVerified=true;lockAuthenticated=true;updateLockVisibility();showSettingsScreen();
+        }));
         addSwitch(c, "قفل با امنیت دستگاه", "استفاده از اثر انگشت، چهره یا PIN دستگاه", "biometric_lock", false, v -> {
             if (v) {
                 KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
@@ -1064,7 +1577,16 @@ public class MainActivity extends Activity {
                     prefs.edit().putBoolean("biometric_lock", false).apply();
                     toast("ابتدا قفل صفحه دستگاه را فعال کنید.");
                     showSettingsScreen();
+                } else {
+                    lockAuthenticated = false;
+                    appVerified = !vault.enabled() || appVerified;
+                    updateLockVisibility();
+                    requireAccess();
                 }
+            } else {
+                lockAuthenticated = !vault.enabled() || appVerified;
+                updateLockVisibility();
+                requireAccess();
             }
         });
         addSwitch(c, "نمایش اعلان‌ها", "نمایش اطلاعیه‌های منتشرشده در برنامه و نوار اعلان اندروید", "announcements_enabled", true, v -> {
@@ -1116,7 +1638,9 @@ public class MainActivity extends Activity {
         addText(c, "برای انتخاب سیم‌کارت، برنامه تماس پیش‌فرض دستگاه باز می‌شود و انتخاب‌گر سیم‌کارت آن دستگاه را مدیریت می‌کند.", 11, muted(), false);
         setContentView(root);
     }
-    private void addSwitch(LinearLayout box, String title, String subtitle, String key, boolean def, java.util.function.Consumer<Boolean> changed) {
+    private interface BooleanChangeListener { void accept(boolean checked); }
+
+    private void addSwitch(LinearLayout box, String title, String subtitle, String key, boolean def, BooleanChangeListener changed) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -1148,17 +1672,8 @@ public class MainActivity extends Activity {
     }
     private void showContactsScreen() {
         currentPage = "contacts";
+        final long generation=++contactsGeneration;
         contacts.clear();
-        try (Cursor cursor = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER},
-                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
-            if (cursor != null) while (cursor.moveToNext()) {
-                JSONObject o = new JSONObject();
-                o.put("name", cursor.getString(0));
-                o.put("number", asciiDigits(cursor.getString(1)));
-                contacts.add(o);
-            }
-        } catch (Exception e) { toast("خواندن مخاطبین انجام نشد."); }
         LinearLayout root = verticalRoot();
         addHeader(root, "مخاطبین");
         EditText search = new EditText(this);
@@ -1170,21 +1685,63 @@ public class MainActivity extends Activity {
         root.addView(search, new LinearLayout.LayoutParams(-1, dp(48)));
         ScrollView sc = scroll(root);
         LinearLayout list = column(sc);
-        renderContacts(list, "");
+        addText(list,"در حال دریافت مخاطبین...",13,muted(),false);
+        setContentView(root);
+        runIo(()->{
+        ArrayList<JSONObject> loaded=new ArrayList<>();
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
+        try (Cursor cursor = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER},
+                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
+            if (cursor != null) while (cursor.moveToNext()) {
+                String raw=cursor.getString(1);
+                if(raw==null)continue;
+                String number=asciiDigits(raw);
+                String normalized=android.telephony.PhoneNumberUtils.normalizeNumber(number);
+                if(normalized.isEmpty()||!seen.add(normalized))continue;
+                JSONObject o = new JSONObject();
+                o.put("name",cursor.getString(0)==null?"":cursor.getString(0));
+                o.put("number",number);
+                loaded.add(o);
+            }
+        } catch (Exception e) {
+            postUi(()->{if(generation==contactsGeneration&&!isDestroyed()&&"contacts".equals(currentPage)){
+                list.removeAllViews();addText(list,"خواندن مخاطبین انجام نشد.",13,muted(),false);
+            }});
+            return;
+        }
+        postUi(()->{
+            if(generation!=contactsGeneration||isDestroyed()||isFinishing()||!"contacts".equals(currentPage))return;
+            contacts.clear();contacts.addAll(loaded);
+            renderContacts(list,search.getText().toString());
+        });
+        });
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int st,int count,int after) {}
             public void onTextChanged(CharSequence s,int st,int before,int count) { renderContacts(list,s.toString()); }
             public void afterTextChanged(Editable e) {}
         });
-        setContentView(root);
     }
     private void renderContacts(LinearLayout list, String query) {
-        list.removeAllViews();
+        renderContactsPage(list,query,0);
+    }
+    private void renderContactsPage(LinearLayout list, String query,int offset) {
+        if(offset==0)list.removeAllViews();
+        int matched=0;
         String q = query.toLowerCase(Locale.ROOT);
         int count=0;
         for (JSONObject o: contacts) {
             String name=o.optString("name",""), number=o.optString("number","");
-            if (!name.toLowerCase(Locale.ROOT).contains(q) && !number.contains(asciiDigits(q))) continue;
+            String numericQuery=asciiDigits(q).replaceAll("[^0-9+]","");
+            if (!name.toLowerCase(Locale.ROOT).contains(q) && (numericQuery.isEmpty()||!android.telephony.PhoneNumberUtils.normalizeNumber(number).contains(numericQuery))) continue;
+            if(matched++<offset)continue;
+            if(count>=60){
+                addButton(list,"نمایش مخاطبین بیشتر",false,()->{
+                    list.removeViewAt(list.getChildCount()-1);
+                    renderContactsPage(list,query,offset+60);
+                });
+                break;
+            }
             LinearLayout row=new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(10),dp(10),dp(10),dp(10)); row.setBackground(rounded(surface2(),0,12));
@@ -1201,7 +1758,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.topMargin=dp(6); list.addView(row,p);
             count++;
         }
-        if(count==0) addText(list,"مخاطبی پیدا نشد.",13,muted(),false);
+        if(count==0&&offset==0) addText(list,"مخاطبی پیدا نشد.",13,muted(),false);
     }
     private JSONArray favorites() {
         try { return new JSONArray(prefs.getString("favorites","[]")); } catch(Exception e){ return new JSONArray(); }
@@ -1252,9 +1809,10 @@ public class MainActivity extends Activity {
 
     private void showSupportScreen() {
         currentPage="support";
+        supportGeneration++;
         LinearLayout root=verticalRoot(); addHeader(root,"مرکز پشتیبانی");
         ScrollView sc=scroll(root); LinearLayout c=column(sc);
-        if (!prefs.getBoolean("support_enabled", true)) {
+        if (maintenanceActive || !prefs.getBoolean("support_enabled", true)) {
             addText(c,"مرکز پشتیبانی موقتاً غیرفعال است.",17,fg(),true);
             addText(c,"در صورت نیاز، بعداً دوباره مراجعه کنید یا از راه ارتباطی ثبت‌شده در تنظیمات استفاده کنید.",12,muted(),false);
             setContentView(root);
@@ -1278,63 +1836,79 @@ public class MainActivity extends Activity {
         JSONObject o=new JSONObject();o.put("action",action);o.put("installation_id",installId);o.put("access_token",supportToken);return o;
     }
     private JSONObject postJson(String endpoint, JSONObject body) throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(endpoint).openConnection();
-        c.setRequestMethod("POST");c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setDoOutput(true);
-        c.setRequestProperty("apikey",SUPABASE_KEY);c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        byte[] bytes=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        try(OutputStream out=c.getOutputStream()){out.write(bytes);}
-        int status=c.getResponseCode();
-        InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
-        JSONObject result=new JSONObject(new String(readAll(in),java.nio.charset.StandardCharsets.UTF_8));
-        c.disconnect();
-        if(status<200||status>=300)throw new IllegalStateException(result.optString("error","خطای ارتباط با سرور"));
-        return result;
+        return api.post(endpoint,body);
     }
     private void createSupportTicket(String subject,String message) {
-        if(subject.trim().isEmpty()||message.trim().isEmpty()){toast("موضوع و متن پیام را کامل وارد کنید.");return;}
-        new Thread(()->{
+        if(subject.trim().isEmpty()||message.trim().isEmpty()||subject.trim().length()>120||message.trim().length()>4000){toast("موضوع و متن پیام را کامل و در محدوده مجاز وارد کنید.");return;}
+        runIo(()->{
             try{
                 JSONObject p=supportPayload("create");p.put("subject",subject.trim());p.put("message",message.trim());
                 JSONObject result=postJson(SUPPORT_FUNCTION,p);
-                runOnUiThread(()->{toast("پیام شما برای مدیر ارسال شد.");showSupportScreen();});
-            }catch(Exception e){runOnUiThread(()->toast("ارسال پیام انجام نشد: "+e.getMessage()));}
-        }).start();
+                postUi(()->{toast("پیام شما برای مدیر ارسال شد.");showSupportScreen();});
+            }catch(Exception e){postUi(()->toast("ارسال پیام انجام نشد: "+e.getMessage()));}
+        });
     }
     private void loadSupportTickets(LinearLayout list,TextView status) {
-        new Thread(()->{
+        loadSupportTicketPage(list,status,0,++supportGeneration);
+    }
+    private void loadSupportTicketPage(LinearLayout list,TextView status,int offset,long generation) {
+        runIo(()->{
             try{
-                JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
+                JSONObject p=supportPayload("list");p.put("offset",offset);p.put("limit",25);p.put("include_messages",false);
+                JSONObject result=postJson(SUPPORT_FUNCTION,p);
                 JSONArray rows=result.optJSONArray("tickets"); if(rows==null)rows=new JSONArray();
                 JSONArray finalRows=rows;
-                runOnUiThread(()->{
-                    list.removeAllViews();status.setText(finalRows.length()+" درخواست ثبت‌شده");
+                postUi(()->{
+                    if(generation!=supportGeneration||isDestroyed()||!"support".equals(currentPage))return;
+                    if(offset==0)list.removeAllViews();status.setText((offset+finalRows.length())+" درخواست نمایش داده شده");
                     if(finalRows.length()==0)addText(list,"هنوز درخواستی ثبت نکرده‌اید.",12,muted(),false);
                     for(int i=0;i<finalRows.length();i++){
                         JSONObject t=finalRows.optJSONObject(i);if(t==null)continue;
                         String id=t.optString("id"), title=t.optString("subject"), state=t.optString("status");
                         addButton(list,title+"  ·  "+supportStatus(state),false,()->showSupportConversation(id,title));
                     }
+                    if(result.optBoolean("has_more",false))addButton(list,"درخواست‌های بیشتر",false,()->{
+                        list.removeViewAt(list.getChildCount()-1);
+                        loadSupportTicketPage(list,status,offset+finalRows.length(),generation);
+                    });
                 });
-            }catch(Exception e){runOnUiThread(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
-        }).start();
+            }catch(Exception e){postUi(()->status.setText("دریافت پیام‌ها ناموفق بود. اتصال اینترنت را بررسی کنید."));}
+        });
     }
     private String supportStatus(String s){if("answered".equals(s))return "پاسخ داده شده";if("in_progress".equals(s))return "در حال بررسی";if("closed".equals(s))return "بسته شده";return "در انتظار پاسخ";}
     private void showSupportConversation(String ticketId,String title) {
-        new Thread(()->{
-            try{
-                JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
-                JSONArray rows=result.optJSONArray("tickets");JSONObject selected=null;
-                if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null&&ticketId.equals(t.optString("id"))){selected=t;break;}}
-                JSONObject finalSelected=selected;
-                runOnUiThread(()->renderSupportConversation(ticketId,title,finalSelected));
-            }catch(Exception e){runOnUiThread(()->toast("گفت‌وگو دریافت نشد."));}
-        }).start();
+        showSupportConversationPage(ticketId,title,0);
     }
-    private void renderSupportConversation(String ticketId,String title,JSONObject ticket) {
+    private void showSupportConversationPage(String ticketId,String title,int offset) {
+        final long generation=++supportGeneration;
+        final String page=currentPage;
+        runIo(()->{
+            try{
+                JSONObject selected;
+                try{
+                    JSONObject p=supportPayload("messages");p.put("ticket_id",ticketId);p.put("offset",offset);p.put("limit",50);
+                    selected=postJson(SUPPORT_FUNCTION,p).optJSONObject("ticket");
+                }catch(IllegalStateException e){
+                    if(!"unknown_action".equals(e.getMessage())||offset!=0)throw e;
+                    JSONObject result=postJson(SUPPORT_FUNCTION,supportPayload("list"));
+                    JSONArray rows=result.optJSONArray("tickets");selected=null;
+                    if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null&&ticketId.equals(t.optString("id"))){selected=t;break;}}
+                }
+                final JSONObject ticket=selected;
+                postUi(()->{
+                    if(generation!=supportGeneration||isDestroyed()||!page.equals(currentPage))return;
+                    renderSupportConversation(ticketId,title,ticket,offset);
+                });
+            }catch(Exception e){postUi(()->{if(generation==supportGeneration&&!isDestroyed())toast("گفت‌وگو دریافت نشد.");});}
+        });
+    }
+    private void renderSupportConversation(String ticketId,String title,JSONObject ticket,int offset) {
         if(ticket==null){toast("درخواست پیدا نشد.");return;}
         currentPage="support_thread";
         LinearLayout root=verticalRoot();addHeader(root,title);
         ScrollView sc=scroll(root);LinearLayout c=column(sc);
+        if(ticket.optBoolean("has_more",false))addButton(c,"پیام‌های قدیمی‌تر",false,()->showSupportConversationPage(ticketId,title,offset+50));
+        if(offset>0)addButton(c,"پیام‌های جدیدتر",false,()->showSupportConversationPage(ticketId,title,Math.max(0,offset-50)));
         JSONArray messages=ticket.optJSONArray("messages");
         if(messages!=null)for(int i=0;i<messages.length();i++){
             JSONObject m=messages.optJSONObject(i);if(m==null)continue;
@@ -1354,18 +1928,18 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
     private void sendSupportReply(String ticketId,String message) {
-        if(message.trim().isEmpty()){toast("متن پاسخ را وارد کنید.");return;}
-        new Thread(()->{
-            try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
-            catch(Exception e){runOnUiThread(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
-        }).start();
+        if(message.trim().isEmpty()||message.trim().length()>4000){toast("متن پاسخ را در محدوده مجاز وارد کنید.");return;}
+        runIo(()->{
+            try{JSONObject p=supportPayload("reply");p.put("ticket_id",ticketId);p.put("message",message.trim());postJson(SUPPORT_FUNCTION,p);postUi(()->showSupportConversation(ticketId,"گفت‌وگو با پشتیبانی"));}
+            catch(Exception e){postUi(()->toast("ارسال پاسخ ناموفق بود: "+e.getMessage()));}
+        });
     }
     private void closeSupportTicket(String ticketId) {
         new AlertDialog.Builder(this).setTitle("بستن درخواست").setMessage("این گفت‌وگو بسته شود؟ پس از بستن، امکان ارسال پاسخ جدید وجود نخواهد داشت.")
-            .setPositiveButton("بستن درخواست",(d,w)->new Thread(()->{
-                try{JSONObject p=supportPayload("close");p.put("ticket_id",ticketId);postJson(SUPPORT_FUNCTION,p);runOnUiThread(()->{toast("درخواست بسته شد.");showSupportScreen();});}
-                catch(Exception e){runOnUiThread(()->toast("بستن درخواست ناموفق بود: "+e.getMessage()));}
-            }).start()).setNegativeButton("انصراف",null).show();
+            .setPositiveButton("بستن درخواست",(d,w)->runIo(()->{
+                try{JSONObject p=supportPayload("close");p.put("ticket_id",ticketId);postJson(SUPPORT_FUNCTION,p);postUi(()->{toast("درخواست بسته شد.");showSupportScreen();});}
+                catch(Exception e){postUi(()->toast("بستن درخواست ناموفق بود: "+e.getMessage()));}
+            })).setNegativeButton("انصراف",null).show();
     }
 
     private void showAnnouncementsScreen() {
@@ -1374,10 +1948,10 @@ public class MainActivity extends Activity {
         ScrollView sc=scroll(root);LinearLayout c=column(sc);
         addText(c,"اطلاعیه‌های رسمی تلفن هوشمند",16,fg(),true);
         setContentView(root);
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,published_at,target_channel,min_version_code,max_version_code&is_published=eq.true&order=published_at.desc&limit=30");
-                runOnUiThread(()->{
+                postUi(()->{
                     c.removeAllViews();
                     int shown=0;
                     for(int i=0;i<rows.length();i++){
@@ -1394,60 +1968,67 @@ public class MainActivity extends Activity {
                     }
                     if(shown==0)addText(c,"اطلاعیه‌ای برای نسخه و کانال فعلی منتشر نشده است.",12,muted(),false);
                 });
-            }catch(Exception e){runOnUiThread(()->addText(c,"دریافت اطلاعیه‌ها ناموفق بود.",12,muted(),false));}
-        }).start();
+            }catch(Exception e){postUi(()->addText(c,"دریافت اطلاعیه‌ها ناموفق بود.",12,muted(),false));}
+        });
     }
 
     private void createBackup() {
-        try{
-            JSONObject backup=new JSONObject();
-            for(String key:prefs.getAll().keySet()){
-                Object value=prefs.getAll().get(key);
-                if(value instanceof String||value instanceof Boolean||value instanceof Integer||value instanceof Long)backup.put(key,value);
-            }
-            backup.remove("install_id");
-            backup.remove("support_token");
-            File dir=new File(getExternalFilesDir(null),"backups");if(!dir.exists())dir.mkdirs();
-            File file=new File(dir,"telefon-hooshmand-settings.json");
-            try(FileOutputStream out=new FileOutputStream(file)){out.write(backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
-            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",file);
-            Intent share=new Intent(Intent.ACTION_SEND);share.setType("application/json");share.putExtra(Intent.EXTRA_STREAM,uri);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(share,"پشتیبان‌گیری از تنظیمات"));
-        }catch(Exception e){toast("تهیه نسخه پشتیبان ناموفق بود.");}
+        new AlertDialog.Builder(this).setTitle("پشتیبان‌گیری")
+            .setMessage("فایل پشتیبان می‌تواند شامل مخاطبین منتخب و تاریخچه شماره‌گیری باشد. آن را فقط در محل امن ذخیره کنید.")
+            .setPositiveButton("ادامه",(d,w)->writeBackup()).setNegativeButton("لغو",null).show();
+    }
+
+    private void writeBackup() {
+        runIo(()->{
+            try{
+                JSONObject backup=BackupStore.exportSettings(prefs);
+                File base=getExternalFilesDir(null);
+                if(base==null)throw new IllegalStateException("storage unavailable");
+                File dir=new File(base,"backups");
+                if(!dir.exists()&&!dir.mkdirs())throw new IllegalStateException("storage unavailable");
+                File file=new File(dir,"telefon-hooshmand-settings.json");
+                try(FileOutputStream out=new FileOutputStream(file)){out.write(backup.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+                Uri uri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",file);
+                postUi(()->{
+                    if(isLockEnabled()&&!lockAuthenticated)return;
+                    Intent share=new Intent(Intent.ACTION_SEND);share.setType("application/json");share.putExtra(Intent.EXTRA_STREAM,uri);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share,"پشتیبان‌گیری از تنظیمات"));
+                });
+            }catch(Exception e){postUi(()->toast("تهیه نسخه پشتیبان ناموفق بود."));}
+        });
     }
     private void chooseBackup() {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);
         try{startActivityForResult(i,REQUEST_RESTORE);}catch(Exception e){toast("انتخاب فایل پشتیبان ممکن نیست.");}
     }
     private void restoreBackup(Uri uri) {
-        try(InputStream in=getContentResolver().openInputStream(uri)){
-            JSONObject b=new JSONObject(new String(readAll(in),java.nio.charset.StandardCharsets.UTF_8));
-            Iterator<String> keys=b.keys();SharedPreferences.Editor ed=prefs.edit();
-            while(keys.hasNext()){
-                String k=keys.next();Object v=b.get(k);
-                if("install_id".equals(k)||"support_token".equals(k))continue;
-                if(v instanceof String)ed.putString(k,(String)v);
-                else if(v instanceof Boolean)ed.putBoolean(k,(Boolean)v);
-                else if(v instanceof Integer)ed.putInt(k,(Integer)v);
-                else if(v instanceof Long)ed.putLong(k,(Long)v);
-            }
-            ed.apply();toast("تنظیمات بازیابی شد.");showSettingsScreen();
-        }catch(Exception e){toast("فایل پشتیبان معتبر نیست.");}
+        runIo(()->{
+            try{
+                BackupStore.restore(prefs,getContentResolver().openInputStream(uri));
+                postUi(()->{toast("تنظیمات بازیابی شد.");if(!isLockEnabled()||lockAuthenticated)showSettingsScreen();});
+            }catch(Exception e){postUi(()->toast("فایل پشتیبان معتبر نیست."));}
+        });
     }
     private void showDeviceLock() {
+        if (lockPromptShown || !prefs.getBoolean("biometric_lock",false)) return;
         KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
-        if(Build.VERSION.SDK_INT>=23&&km!=null&&km.isDeviceSecure()){
-            Intent i=km.createConfirmDeviceCredentialIntent("قفل تلفن هوشمند","برای ورود، هویت خود را تأیید کنید.");
-            if(i!=null)startActivityForResult(i,4104);
-        }else {
-            prefs.edit().putBoolean("biometric_lock",false).apply();
-            lockPromptShown=true;
-            toast("قفل امن دستگاه فعال نیست؛ قفل برنامه غیرفعال شد.");
+        try {
+            Intent i = km != null && km.isDeviceSecure()
+                    ? km.createConfirmDeviceCredentialIntent("قفل تلفن هوشمند","برای ورود، هویت خود را تأیید کنید.") : null;
+            if (i == null) throw new IllegalStateException("Device credential unavailable");
+            lockPromptShown = true;awaitingDevice=true;
+            startActivityForResult(i, REQUEST_DEVICE_LOCK);
+        } catch (RuntimeException e) {
+            lockPromptShown = false;awaitingDevice=false;
+            lockAuthenticated = false;
+            updateLockVisibility();
+            toast("احراز هویت امن دستگاه در دسترس نیست. قفل صفحه را در تنظیمات اندروید فعال کنید.");
+            finish();
         }
     }
 
     private void loadRemoteSettings() {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description,support_email,maintenance_mode,maintenance_message,support_enabled,feature_flags&id=eq.1");
                 if(rows.length()>0){
@@ -1457,34 +2038,34 @@ public class MainActivity extends Activity {
                     supportEnabled=o.optBoolean("support_enabled",true);
                     prefs.edit().putString("support_email",o.optString("support_email",""))
                         .putBoolean("support_enabled",supportEnabled).apply();
-                    if(o.optBoolean("maintenance_mode",false)){
-                        String m=o.optString("maintenance_message","برنامه موقتاً در حال بروزرسانی است.");
-                        runOnUiThread(()->new AlertDialog.Builder(this).setTitle("اطلاعیه سامانه").setMessage(m).setPositiveButton("متوجه شدم",null).show());
-                    }
+                    final boolean maintenance=o.optBoolean("maintenance_mode",false);
+                    final JSONObject flags=o.optJSONObject("feature_flags");
+                    final String m=o.optString("maintenance_message","برنامه موقتاً در حال بروزرسانی است.");
+                    postUi(()->{
+                        if(isFinishing()||isDestroyed())return;
+                        if(creatorDisplay!=null&&infoScreenVisible)creatorDisplay.setText(creatorName.isEmpty()?"نام سازنده ثبت نشده است":creatorName);
+                        boolean newlyActive=maintenance&&!maintenanceActive;
+                        maintenanceActive=maintenance;
+                        voiceFeatureEnabled=flags==null||flags.optBoolean("voice_enabled",true);
+                        shortcutFeatureEnabled=flags==null||flags.optBoolean("shortcuts_enabled",true);
+                        if(newlyActive&&(!isLockEnabled()||lockAuthenticated))
+                            new AlertDialog.Builder(this).setTitle("اطلاعیه سامانه").setMessage(m).setPositiveButton("متوجه شدم",null).show();
+                    });
                 }
             }catch(Exception ignored){}
-        }).start();
-    }
-    private void loadCreatorName() {
-        new Thread(()->{
-            try{
-                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_settings?select=creator_first_name,creator_last_name,app_description&id=eq.1");
-                if(rows.length()>0){JSONObject o=rows.getJSONObject(0);creatorName=(o.optString("creator_first_name","")+" "+o.optString("creator_last_name","")).trim();appDescription=o.optString("app_description",appDescription);}
-                runOnUiThread(()->{if(creatorDisplay!=null&&infoScreenVisible)creatorDisplay.setText(creatorName.isEmpty()?"نام سازنده ثبت نشده است":creatorName);});
-            }catch(Exception ignored){}
-        }).start();
+        });
     }
     private void loadShortcuts() {
-        new Thread(()->{
+        runIo(()->{
             try{
-                JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_shortcuts?select=code,package_name,display_name,is_active&is_active=eq.true&order=sort_order.asc");
-                shortcuts=rows;
+                JSONArray rows=loadReservedShortcuts(false);
+                postUi(() -> rememberRemoteReservations(rows));
             }catch(Exception ignored){}
-        }).start();
+        });
     }
     private void loadAnnouncements() {
         if(!prefs.getBoolean("announcements_enabled",true))return;
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_announcements?select=id,title,body,target_channel,min_version_code,max_version_code&is_published=eq.true&order=published_at.desc&limit=20");
                 String seen=prefs.getString("seen_announcements","");
@@ -1494,17 +2075,24 @@ public class MainActivity extends Activity {
                     if(!"all".equals(channel)&&!("beta".equals(channel)&&prefs.getBoolean("beta_channel",false))&&!("stable".equals(channel)&&!prefs.getBoolean("beta_channel",false)))continue;
                     if(BuildConfig.VERSION_CODE<o.optInt("min_version_code",1))continue;
                     int max=o.optInt("max_version_code",0);if(max>0&&BuildConfig.VERSION_CODE>max)continue;
-                    String id=o.optString("id");if(seen.contains(id))continue;
-                    prefs.edit().putString("seen_announcements",seen+"|"+id).apply();
+                    String id=o.optString("id");if(id.isEmpty()||java.util.Arrays.asList(seen.split("\\|")).contains(id))continue;
                     String title=o.optString("title"),body=o.optString("body");
-                    runOnUiThread(()->{
-                        postAnnouncementNotification(title,body);
+                    postUi(()->{
+                        if(isFinishing()||isDestroyed()||!prefs.getBoolean("announcements_enabled",true)||(isLockEnabled()&&!lockAuthenticated))return;
+                        String currentSeen=prefs.getString("seen_announcements","");
+                        java.util.LinkedHashSet<String> ids=new java.util.LinkedHashSet<>(java.util.Arrays.asList(currentSeen.split("\\|")));
+                        ids.remove("");
+                        if(ids.contains(id))return;
                         new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("متوجه شدم",null).show();
+                        postAnnouncementNotification(title,body);
+                        ids.add(id);
+                        while(ids.size()>500)ids.remove(ids.iterator().next());
+                        prefs.edit().putString("seen_announcements",android.text.TextUtils.join("|",ids)).apply();
                     });
                     break;
                 }
             }catch(Exception ignored){}
-        }).start();
+        });
     }
 
     private void postAnnouncementNotification(String title,String body) {
@@ -1536,26 +2124,22 @@ public class MainActivity extends Activity {
             if(manual)toast("برای بررسی بروزرسانی، به Wi-Fi متصل شوید.");
             return;
         }
-        new Thread(()->{
+        runIo(()->{
             try{
                 String channel=prefs.getBoolean("beta_channel",false)?"beta":"stable";
                 JSONArray rows=requestJsonArray(SUPABASE_URL+"/rest/v1/th_app_releases?select=version_name,version_code,release_notes,update_policy,apk_object_path,min_supported_version_code,rollout_percent,channel,apk_sha256&is_published=eq.true&order=version_code.desc&limit=30");
-                JSONObject candidate=null;
-                int bucket=Math.floorMod(installId.hashCode(),100);
+                ArrayList<ReleasePolicy.Candidate<JSONObject>> candidates=new ArrayList<>();
                 for(int i=0;i<rows.length();i++){
                     JSONObject r=rows.optJSONObject(i);if(r==null)continue;
-                    if(!channel.equals(r.optString("channel","stable")))continue;
-                    int code=r.optInt("version_code",0);
-                    if(code<=BuildConfig.VERSION_CODE)continue;
-                    if(bucket>=r.optInt("rollout_percent",100)&&BuildConfig.VERSION_CODE>=r.optInt("min_supported_version_code",1))continue;
-                    candidate=r;break;
+                    candidates.add(new ReleasePolicy.Candidate<>(r,r.optString("channel","stable"),r.optInt("version_code",0),r.optInt("min_supported_version_code",1),r.optInt("rollout_percent",100)));
                 }
-                if(candidate==null){if(manual)runOnUiThread(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
+                JSONObject candidate=ReleasePolicy.choose(candidates,"beta".equals(channel),BuildConfig.VERSION_CODE,ReleasePolicy.bucket(installId));
+                if(candidate==null){if(manual)postUi(()->toast("برنامه شما آخرین نسخه را دارد."));return;}
                 JSONObject selected=candidate;
                 recordTelemetry("update_available",BuildConfig.VERSION_CODE,selected.optInt("version_code"),null);
-                runOnUiThread(()->showUpdateDialog(selected));
-            }catch(Exception e){if(manual)runOnUiThread(()->toast("بررسی بروزرسانی انجام نشد. اتصال اینترنت را بررسی کنید."));}
-        }).start();
+                postUi(()->showUpdateDialog(selected));
+            }catch(Exception e){if(manual)postUi(()->toast("بررسی بروزرسانی انجام نشد. اتصال اینترنت را بررسی کنید."));}
+        });
     }
     private boolean isWifiConnected() {
         try{
@@ -1567,7 +2151,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){return false;}
     }
     private void showUpdateDialog(JSONObject release) {
-        if(isFinishing()||updateDialogShown)return;
+        if(isFinishing()||isDestroyed()||updateDialogShown||(isLockEnabled()&&!lockAuthenticated))return;
         updateDialogShown=true;
         String version=release.optString("version_name","نسخه جدید");
         String notes=release.optString("release_notes","");
@@ -1579,47 +2163,94 @@ public class MainActivity extends Activity {
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(mandatory?"بروزرسانی ضروری":"بروزرسانی جدید").setMessage(msg)
                 .setPositiveButton("دانلود و نصب",(d,w)->downloadAndInstall(release));
         if(!mandatory)b.setNegativeButton("بعداً",(d,w)->updateDialogShown=false);
-        AlertDialog dialog=b.create();dialog.setCancelable(!mandatory);dialog.setCanceledOnTouchOutside(!mandatory);dialog.show();
+        AlertDialog dialog=b.create();dialog.setCancelable(!mandatory);dialog.setCanceledOnTouchOutside(!mandatory);dialog.setOnCancelListener(d -> updateDialogShown=false);dialog.show();
     }
     private void downloadAndInstall(JSONObject release) {
         if(prefs.getBoolean("wifi_only",false)&&!isWifiConnected()){toast("دانلود فقط از طریق Wi-Fi فعال است.");updateDialogShown=false;return;}
         String objectPath=release.optString("apk_object_path","");
         if(objectPath.isEmpty()){toast("مسیر فایل بروزرسانی معتبر نیست.");updateDialogShown=false;return;}
+        final String expectedHash=release.optString("apk_sha256","").toLowerCase(Locale.ROOT);
+        if(!ReleasePolicy.validSha256(expectedHash)){toast("هش معتبر نسخه موجود نیست.");updateDialogShown=false;return;}
+        if(!DOWNLOAD_ACTIVE.compareAndSet(false,true)){toast("دانلود دیگری در حال اجرا است.");updateDialogShown=false;return;}
         recordTelemetry("download_started",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
         ProgressDialog progress=new ProgressDialog(this);progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMessage("در حال دریافت بروزرسانی...");progress.setMax(100);progress.setCancelable(false);progress.show();
-        new Thread(()->{
+        downloadWorker.execute(()->{
             File target=null;Exception failure=null;
             try{
                 StringBuilder encoded=new StringBuilder();for(String part:objectPath.split("/")){if(encoded.length()>0)encoded.append("/");encoded.append(Uri.encode(part));}
                 URL url=new URL(SUPABASE_URL+"/storage/v1/object/public/"+APK_BUCKET+"/"+encoded);
-                HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(20000);c.setReadTimeout(90000);
                 File dir=new File(getExternalFilesDir(null),"updates");if(!dir.exists()&&!dir.mkdirs())throw new IllegalStateException("ساخت پوشه بروزرسانی ناموفق بود.");
                 File part=new File(dir,"telefon-hooshmand-update.apk.part");
-                String previousPath=prefs.getString("update_part_path","");
-                if(!objectPath.equals(previousPath)){if(part.exists())part.delete();prefs.edit().putString("update_part_path",objectPath).apply();}
+                String identity=objectPath+"|"+expectedHash;
+                if(!identity.equals(prefs.getString("update_part_path",""))){
+                    if(part.exists()&&!part.delete())throw new IllegalStateException("پاکسازی فایل قبلی ممکن نیست.");
+                    prefs.edit().putString("update_part_path",identity).apply();
+                }
                 long existing=part.exists()?part.length():0;
-                if(existing>0)c.setRequestProperty("Range","bytes="+existing+"-");
-                int status=c.getResponseCode();boolean append=status==206;
-                if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
-                if(!append)existing=0;
-                long total=c.getContentLengthLong()+existing;
-                try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,append)){
-                    byte[] buf=new byte[16384];int n;long done=existing;
-                    while((n=in.read(buf))!=-1){out.write(buf,0,n);done+=n;
-                        if(total>0){int pct=(int)(done*100/total);runOnUiThread(()->progress.setProgress(pct));}
-                    }out.flush();
-                }finally{c.disconnect();}
+                if(existing>MAX_APK_BYTES){if(!part.delete())throw new IllegalStateException("فایل ناقص نامعتبر");existing=0;}
+                boolean complete=existing>=1024&&expectedHash.equals(fileSha256(part));
+                if(!complete){
+                    HttpURLConnection c=null;
+                    try{
+                        boolean wifiOnly=prefs.getBoolean("wifi_only",false);
+                        if(wifiOnly){
+                            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+                            Network network=cm==null?null:cm.getActiveNetwork();
+                            NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+                            if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))throw new IllegalStateException("اتصال Wi-Fi قطع است.");
+                            c=(HttpURLConnection)network.openConnection(url);
+                        }else c=(HttpURLConnection)url.openConnection();
+                        c.setConnectTimeout(20000);c.setReadTimeout(30000);
+                        c.setInstanceFollowRedirects(false);
+                        c.setRequestProperty("Accept-Encoding","identity");
+                        if(existing>0)c.setRequestProperty("Range","bytes="+existing+"-");
+                        int status=c.getResponseCode();
+                        if(status==416){part.delete();throw new IllegalStateException("فایل ناقص پاک شد؛ دوباره تلاش کنید.");}
+                        if(status!=200&&status!=206)throw new IllegalStateException("HTTP "+status);
+                        boolean append=status==206;
+                        long total=-1;
+                        if(append){
+                            String header=c.getHeaderField("Content-Range");
+                            java.util.regex.Matcher m=java.util.regex.Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matcher(header==null?"":header);
+                            if(!m.matches()||Long.parseLong(m.group(1))!=existing||Long.parseLong(m.group(2))!=Long.parseLong(m.group(3))-1){
+                                part.delete();throw new IllegalStateException("پاسخ ادامه دانلود نامعتبر است؛ دوباره تلاش کنید.");
+                            }
+                            total=Long.parseLong(m.group(3));
+                        }else{
+                            existing=0;
+                            String header=c.getHeaderField("Content-Length");
+                            if(header!=null)total=Long.parseLong(header);
+                        }
+                        if(total>MAX_APK_BYTES||total==0||dir.getUsableSpace()<((total<0?MAX_APK_BYTES:total)-existing))
+                            throw new IllegalStateException("اندازه فایل یا فضای حافظه مناسب نیست.");
+                        try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,append)){
+                            byte[] buf=new byte[16384];int n;long done=existing;
+                            while((n=in.read(buf))!=-1){
+                                if(isDestroyed()||isFinishing())throw new IllegalStateException("دانلود متوقف شد.");
+                                if(prefs.getBoolean("wifi_only",false)&&(!wifiOnly||!isWifiConnected()))throw new IllegalStateException("اتصال Wi-Fi تغییر کرد.");
+                                if(done+n>MAX_APK_BYTES||(total>=0&&done+n>total))throw new IllegalStateException("اندازه فایل نامعتبر است.");
+                                out.write(buf,0,n);done+=n;
+                                if(total>0){int pct=(int)(done*100/total);postUi(()->{if(!isDestroyed())progress.setProgress(pct);});}
+                            }
+                            out.flush();
+                            if(total>=0&&done!=total)throw new IllegalStateException("دانلود ناقص است.");
+                        }
+                    }finally{if(c!=null)c.disconnect();}
+                }
+                if(part.length()<1024||!expectedHash.equals(fileSha256(part))){
+                    part.delete();throw new IllegalStateException("صحت فایل بروزرسانی تأیید نشد.");
+                }
+                verifyApk(part,release.optInt("version_code",0));
                 target=new File(dir,"telefon-hooshmand-update.apk");
-                if(target.exists())target.delete();
-                prefs.edit().remove("update_part_path").apply();
+                if(target.exists()&&!target.delete())throw new IllegalStateException("پاکسازی فایل قبلی ممکن نیست.");
                 if(!part.renameTo(target))throw new IllegalStateException("ذخیره فایل بروزرسانی ناموفق بود.");
-                if(target.length()<1024)throw new IllegalStateException("فایل دریافتی ناقص است.");
-                String expected=release.optString("apk_sha256","");
-                if(!expected.isEmpty()&&!expected.equalsIgnoreCase(fileSha256(target)))throw new IllegalStateException("صحت فایل بروزرسانی تأیید نشد.");
+                prefs.edit().remove("update_part_path").apply();
                 verifyApk(target,release.optInt("version_code",0));
-            }catch(Exception e){failure=e;}
+            }catch(Exception e){failure=e;if(target!=null)target.delete();}
+            finally{DOWNLOAD_ACTIVE.set(false);}
             File downloaded=target;Exception error=failure;
-            runOnUiThread(()->{
+            postUi(()->{
+                if(isDestroyed()||isFinishing())return;
                 if(progress.isShowing())progress.dismiss();
                 if(error!=null||downloaded==null){updateDialogShown=false;recordTelemetry("update_failed",BuildConfig.VERSION_CODE,release.optInt("version_code"),error==null?null:error.getClass().getSimpleName());toast("دریافت یا بررسی فایل بروزرسانی ناموفق بود: "+(error==null?"خطای نامشخص":error.getMessage()));return;}
                 recordTelemetry("download_completed",BuildConfig.VERSION_CODE,release.optInt("version_code"),null);
@@ -1628,17 +2259,17 @@ public class MainActivity extends Activity {
                     showInstallPermissionGuide();
                 }else{pendingUpdateFile=null;installApk(downloaded);}
             });
-        }).start();
+        });
     }
     private void verifyApk(File file,int expectedVersion) throws Exception {
         int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
         PackageInfo archive=getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(),flags);
         if(archive==null||!getPackageName().equals(archive.packageName))throw new IllegalStateException("فایل متعلق به برنامه تلفن هوشمند نیست.");
         long version=Build.VERSION.SDK_INT>=28?archive.getLongVersionCode():archive.versionCode;
-        if(expectedVersion>0&&version!=expectedVersion)throw new IllegalStateException("شماره نسخه فایل با اطلاعات سامانه مطابقت ندارد.");
+        if(expectedVersion<=BuildConfig.VERSION_CODE||version!=expectedVersion)throw new IllegalStateException("شماره نسخه فایل با اطلاعات سامانه مطابقت ندارد یا قدیمی است.");
         PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),flags);
         Signature[] a=signatures(archive),b=signatures(installed);
-        if(a.length==0||b.length==0||!java.util.Arrays.equals(a[0].toByteArray(),b[0].toByteArray()))
+        if(a.length==0||b.length==0||!new java.util.HashSet<>(java.util.Arrays.asList(a)).equals(new java.util.HashSet<>(java.util.Arrays.asList(b))))
             throw new IllegalStateException("امضای APK با نسخه نصب‌شده یکسان نیست.");
     }
     private Signature[] signatures(PackageInfo info) {
@@ -1646,9 +2277,7 @@ public class MainActivity extends Activity {
         return info.signatures==null?new Signature[0]:info.signatures;
     }
     private String fileSha256(File file) throws Exception {
-        MessageDigest md=MessageDigest.getInstance("SHA-256");
-        try(InputStream in=new java.io.FileInputStream(file)){byte[] b=new byte[16384];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}
-        StringBuilder s=new StringBuilder();for(byte b:md.digest())s.append(String.format(Locale.US,"%02x",b));return s.toString();
+        return FileIntegrity.sha256(file);
     }
     private boolean canInstallPackages(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
     private void showInstallPermissionGuide() {
@@ -1686,13 +2315,14 @@ public class MainActivity extends Activity {
             Intent i=new Intent(Intent.ACTION_INSTALL_PACKAGE);
             i.setDataAndType(uri,"application/vnd.android.package-archive");
             i.putExtra(Intent.EXTRA_RETURN_RESULT,true);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            installingUpdate = true;
+            startActivityForResult(i, REQUEST_APK_INSTALL);
             recordTelemetry("install_opened",BuildConfig.VERSION_CODE,0,null);
-        }catch(Exception e){updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
+        }catch(Exception e){installingUpdate=false;updateDialogShown=false;toast("بازکردن نصب‌کننده اندروید ناموفق بود.");}
     }
     private void recordTelemetry(String event,int from,int to,String diagnostic) {
-        new Thread(()->{
+        runIo(()->{
             try{
                 JSONObject o=new JSONObject();o.put("installation_id",installId);o.put("app_version_code",BuildConfig.VERSION_CODE);
                 o.put("app_version_name",BuildConfig.VERSION_NAME);o.put("android_sdk",Build.VERSION.SDK_INT);
@@ -1701,21 +2331,10 @@ public class MainActivity extends Activity {
                 if(diagnostic!=null){JSONObject d=new JSONObject();d.put("error_code",diagnostic);d.put("message","خطای عمومی بروزرسانی");o.put("diagnostic",d);}
                 postJson(TELEMETRY_FUNCTION,o);
             }catch(Exception ignored){}
-        }).start();
+        });
     }
     private JSONArray requestJsonArray(String address) throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
-        c.setRequestMethod("GET");c.setConnectTimeout(12000);c.setReadTimeout(18000);
-        c.setRequestProperty("apikey",SUPABASE_KEY);c.setRequestProperty("Accept","application/json");
-        int status=c.getResponseCode();InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
-        byte[] bytes=readAll(in);c.disconnect();
-        if(status<200||status>=300)throw new IllegalStateException("HTTP "+status);
-        return new JSONArray(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
-    }
-    private byte[] readAll(InputStream input) throws Exception {
-        try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return out.toByteArray();
-        }
+        return api.getArray(address);
     }
     private String randomHex(int bytes) {
         byte[] b=new byte[bytes];new SecureRandom().nextBytes(b);StringBuilder s=new StringBuilder();

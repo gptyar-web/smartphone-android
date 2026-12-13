@@ -10,9 +10,13 @@ android {
         applicationId 'com.telefonhooshmand.app'
         minSdk 23
         targetSdk 34
-        versionCode 219
-        versionName '2.1.8'
+        versionCode 220
+        versionName '2.1.9'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        buildConfigField 'boolean', 'TH_OFFLINE_TEST', (project.findProperty('thOfflineTest') == 'true' ? 'true' : 'false')
     }
+
+    sourceSets.main.assets.srcDir '../native'
 
     buildFeatures {
         buildConfig true
@@ -41,6 +45,10 @@ android {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     implementation 'androidx.core:core:1.13.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'io.github.webrtc-sdk:android:150.7871.10'
