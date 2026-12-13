@@ -665,9 +665,13 @@ public final class VoiceRoomClient {
                             main.post(() -> { if(!closed)listener.onCallConnected(); });
                         }
                     } else if (state == PeerConnection.IceConnectionState.FAILED) {
+                        callConnected = false;
                         notifyError("ارتباط صوتی برقرار نشد؛ اینترنت یا دسترسی شبکه به سرور واسط TURN را بررسی کنید.");
                     } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                        callConnected = false;
                         notifyStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
+                    } else if (state == PeerConnection.IceConnectionState.CLOSED) {
+                        callConnected = false;
                     }
                 }
                 @Override public void onIceConnectionReceivingChange(boolean receiving) {}
@@ -877,6 +881,7 @@ public final class VoiceRoomClient {
         main.post(() -> { if(!closed)listener.onMicChanged(enabled); });
     }
 
+    public boolean isConnected() { return !closed && callConnected; }
     public boolean isMicEnabled() { return micEnabled; }
     public String getRoomCode() { return roomCode; }
 
