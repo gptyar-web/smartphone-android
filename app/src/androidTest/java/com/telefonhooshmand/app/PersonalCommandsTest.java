@@ -65,14 +65,17 @@ public class PersonalCommandsTest {
                     JSONObject row = new JSONObject();
                     row.put("code","234569"); row.put("is_active",true);
                     rows.put(row);
+                    rows.put(new JSONObject().put("code","234570").put("is_active",false));
                     invoke(a,"rememberRemoteReservations",new Class<?>[]{JSONArray.class},rows);
                 } catch (Exception e) { throw new AssertionError(e); }
                 assertFalse(save(a,"234569",null));
+                assertFalse(save(a,"234570",null));
             });
             scenario.recreate();
             scenario.onActivity(a -> {
                 assertTrue(entries(a).has("234568"));
                 assertFalse(save(a,"234569",null));
+                assertFalse(save(a,"234570",null));
                 invoke(a,"showPersonalCommands",new Class<?>[0]);
                 assertTrue(containsText(a.findViewById(android.R.id.content),"افزودن کد برنامه"));
                 assertTrue(containsText(a.findViewById(android.R.id.content),"افزودن کد فایل"));

@@ -11,12 +11,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: backend-verify-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   database:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -27,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f supabase/config.toml ]; then supabase init; fi
+          sed -i '/^\[auth.mfa.totp\]/,/^\[/s/^\(enroll_enabled\|verify_enabled\) = false/\1 = true/' supabase/config.toml
           supabase start
       - name: Apply proposed SQL only to runner-local database
         env:
@@ -55,6 +57,17 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright@1.51.1
           npx playwright install chromium
+      - name: Obtain the installer from this exact PR merge
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..20}; do
+            if gh run download --name "windows-installer-$GITHUB_SHA" --dir "$RUNNER_TEMP/win-test"; then break; fi
+            sleep 10
+          done
+          test -f "$RUNNER_TEMP/win-test/SHA256SUMS"
       - name: Exercise local Edge Functions over HTTP
         run: |
           set -euo pipefail
@@ -68,6 +81,11 @@ jobs:
           python3 supabase/tests/edge_http_checks.py
           python3 supabase/tests/native_http.py
           node tests/native.mjs
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            export TH_TEST_ARTIFACT="$RUNNER_TEMP/win-test"
+            SERVICE_ROLE_KEY="$(supabase status -o env 2>/dev/null | sed -n 's/^SERVICE_ROLE_KEY="//p' | tr -d '"')" python3 supabase/tests/panel_upload.py
+            node tests/panel_upload.mjs
+          fi
       - name: Stop isolated stack
         if: always()
         run: supabase stop --no-backup

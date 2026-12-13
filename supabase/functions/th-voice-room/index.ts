@@ -218,7 +218,8 @@ Deno.serve(async (req: Request) => {
         { guest_token_hash: await sha256(participantToken), joined_at: now, expires_at: expiresAt },
         "return=representation",
       );
-      if (!updated.ok || !Array.isArray(updated.data) || updated.data.length !== 1) {
+      if (!updated.ok || !Array.isArray(updated.data)) throw new Error("room_join_failed");
+      if (updated.data.length !== 1) {
         return json({ error: "room_already_joined", message: "این اتاق دیگر قابل پیوستن نیست." }, 409);
       }
       return json({
@@ -238,7 +239,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const lookup = await dbRequest("th_voice_rooms?id=eq." + roomId + "&select=id,host_token_hash,guest_token_hash,closed_at,expires_at");
-    if (!lookup.ok || !Array.isArray(lookup.data) || lookup.data.length !== 1) {
+    if (!lookup.ok || !Array.isArray(lookup.data)) throw new Error("room_lookup_failed");
+    if (lookup.data.length !== 1) {
       return json({ error: "room_not_found" }, 404);
     }
     const room = lookup.data[0] as {

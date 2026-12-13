@@ -6,9 +6,9 @@ const clean=s=>({light:s.light===true,auto:s.auto!==false,beta:s.beta===true})
 const save=()=>host('settings',JSON.stringify(settings))
 function apply(){document.body.classList.toggle('light',settings.light)}
 function show(title,back=dial){generation++;return view(title,back)}
-async function refresh(){
+async function refresh(report=false){
   if(boot.testing||!navigator.onLine)return
-  const data=await api('th-windows',{action:'config',build:1,channel:settings.beta?'beta':'stable',installation:identity.installation_id},AbortSignal.timeout(9000))
+  const data=await api('th-windows',{action:'config',build:1,report,channel:settings.beta?'beta':'stable',installation:identity.installation_id},AbortSignal.timeout(9000))
   remote=data;await host('identity',JSON.stringify({...identity,remote}))
   const overlap=commands.filter(c=>data.shortcuts?.[c.code])
   if(overlap.length)tell('فرمان مدیریتی اولویت دارد. کد شخصی را تغییر دهید '+overlap.map(c=>c.code).join('، '))
@@ -78,12 +78,14 @@ function options(){
   m.append(row(btn('پشتیبان تنظیمات',async()=>{await save();await host('backup')}),btn('بازیابی',async()=>{const s=await host('restore');if(s){settings=clean(JSON.parse(s));await save();apply();options()}})),el('p','تلفن هوشمند ویندوز · 1.0.0 (1)'),btn('بررسی نسخه جدید',()=>updates(true),'wide'))
 }
 async function updates(manual){
-  await refresh()
+  await refresh(true)
   const r=remote.release
   if(!r||r.version_code<=1){if(manual)tell(navigator.onLine?'نسخه تازه‌ای یافت نشد.':'اتصال اینترنت را بررسی کنید.');return}
   if(!manual&&r.update_policy!=='forced'&&!confirm('نسخه تازه موجود است. مشاهده شود؟'))return
   const m=show('به‌روزرسانی',r.update_policy==='forced'?null:dial)
-  m.append(el('p',r.version_name+'\n'+r.release_notes),el('p','SHA-256 '+r.sha256),btn('دانلود نسخه رسمی',()=>host('updates'),'primary wide'))
+  m.append(el('p',r.version_name+'\n'+r.release_notes),el('p','SHA-256 '+r.sha256),btn('دریافت و بررسی فایل',async()=>{
+    if(await host('updates',JSON.stringify({sha256:r.sha256,bytes:r.bytes,installation:identity.installation_id,channel:settings.beta?'beta':'stable'})))tell('هش فایل تأیید و نصب‌کننده ذخیره شد.')
+  },'primary wide'))
 }
 async function notices(){
   const m=show('اطلاعیه‌ها');await refresh()
@@ -123,6 +125,14 @@ async function start(){
   history=JSON.parse(sessionStorage.getItem('recent')||'[]')
   dial()
   await host('ready')
-  if(!boot.testing)(settings.auto?updates(false):refresh()).catch(()=>tell('حالت آفلاین · فرمان‌های ذخیره‌شده در دسترس‌اند.'))
+  if(!boot.testing){
+    let reported=false
+    window.addEventListener('unhandledrejection',()=>{
+      if(reported||!navigator.onLine)return
+      reported=true
+      api('th-windows',{action:'config',report:true,build:1,error:'startup',installation:identity.installation_id}).catch(()=>{})
+    })
+  }
+  if(!boot.testing)(settings.auto?updates(false):refresh(true)).catch(()=>tell('حالت آفلاین · فرمان‌های ذخیره‌شده در دسترس‌اند.'))
 }
 start().catch(e=>tell('راه‌اندازی انجام نشد. '+e.message))

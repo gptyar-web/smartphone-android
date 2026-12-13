@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -199,8 +201,6 @@ namespace TelefonHooshmand
                     if(value=="122"){System.Media.SystemSounds.Beep.Play();return true;}
                     if(!builtins.TryGetValue(value,out var action))throw new ArgumentException();
                     StartFile(action);return true;
-                case "updates":
-                    StartFile("https://gptyar-web.github.io/smartphone-android/api/download/?platform=windows&direct=1");return true;
                 case "saveFile":
                     if(!Regex.IsMatch(r.code??"",@"\A[\p{L}\d _.-]{1,120}\z") || !FileOK(r.code))throw new ArgumentException();
                     using(var s=new SaveFileDialog{FileName=r.code,Filter="File|*"+Path.GetExtension(r.code)}){
@@ -235,14 +235,46 @@ namespace TelefonHooshmand
             return true;
         }
 
-        void Message(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+        internal sealed class Download {
+            public string sha256 {get;set;}
+            public int bytes {get;set;}
+            public string installation {get;set;}
+            public string channel {get;set;}
+        }
+
+        async Task<bool> DownloadUpdate(string input)
+        {
+            var r=json.Deserialize<Download>(input);
+            if(r.bytes<65536||r.bytes>16777216||!Guid.TryParse(r.installation,out _)||
+               !Regex.IsMatch(r.sha256??"",@"\A[a-f0-9]{64}\z"))throw new ArgumentException();
+            using(var handler=new HttpClientHandler{AllowAutoRedirect=false})
+            using(var http=new HttpClient(handler){MaxResponseContentBufferSize=16777216,Timeout=TimeSpan.FromSeconds(90)})
+            using(var payload=new StringContent(json.Serialize(new {action="download",r.sha256,r.installation,r.channel}),
+                  System.Text.Encoding.UTF8,"application/json")){
+                http.DefaultRequestHeaders.Add("apikey","sb_publishable_zbEGYX6DGhjFRQf6FWiIWQ_IdYj84nW");
+                using(var resp=await http.PostAsync("https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-windows",payload)){
+                    resp.EnsureSuccessStatusCode();
+                    byte[] data=await resp.Content.ReadAsByteArrayAsync();
+                    using(var sha=SHA256.Create()){
+                        if(data.Length!=r.bytes||BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant()!=r.sha256)
+                            throw new InvalidDataException();
+                    }
+                    using(var dialog=new SaveFileDialog{FileName="TelefonHooshmand-x64.exe",Filter="Installer|*.exe"}){
+                        if(dialog.ShowDialog(this)!=DialogResult.OK||!dialog.FileName.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))return false;
+                        File.WriteAllBytes(dialog.FileName,data);return true;
+                    }
+                }
+            }
+        }
+
+        async void Message(object sender, CoreWebView2WebMessageReceivedEventArgs args)
         {
             if(args.Source!=Start||web.CoreWebView2.Source!=Start)return;
             Request req=null;
             object result;
             try {
                 req=json.Deserialize<Request>(args.WebMessageAsJson);
-                result=new {id=req.id,value=DispatchRequest(req)};
+                result=new {id=req.id,value=req.op=="updates"?(object)await DownloadUpdate(req.value):DispatchRequest(req)};
             }catch {result=new {id=req?.id,error="عملیات انجام نشد. دسترسی و وجود فایل یا برنامه را بررسی کنید."};}
             if(!IsDisposed && web.CoreWebView2.Source==Start)web.CoreWebView2.PostWebMessageAsJson(json.Serialize(result));
         }

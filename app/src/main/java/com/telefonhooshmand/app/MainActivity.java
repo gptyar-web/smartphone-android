@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
     private boolean updateDialogShown;
     private boolean installPermissionDialogVisible;
     private boolean infoScreenVisible;
-    private boolean lockPromptShown, appVerified, resumed, callException, foregroundAudio;
+    private boolean lockPromptShown, appVerified, awaitingDevice, resumed, callException, foregroundAudio;
     private AppGate gate;
     private DeviceVault vault;
     private GroupView group;
@@ -261,7 +261,7 @@ public class MainActivity extends Activity {
         if(vault.enabled()&&!appVerified)lockPromptShown=false;
         if(isLockEnabled()){
             callException=lockAuthenticated&&hasLiveCall();
-            if(!callException){lockAuthenticated=false;appVerified=false;}
+            if(!callException){lockAuthenticated=false;if(!awaitingDevice)appVerified=false;}
             updateLockVisibility();
         }
         if(!hasLiveCall()&&voiceRoomClient!=null&&voiceRoomClient.isMicEnabled())voiceRoomClient.setMicEnabled(false);
@@ -327,7 +327,8 @@ public class MainActivity extends Activity {
             }
         }
         if (requestCode == REQUEST_DEVICE_LOCK) {
-            lockPromptShown = false;
+            if(!awaitingDevice)return;
+            awaitingDevice=false;lockPromptShown = false;
             lockAuthenticated = resultCode == RESULT_OK && (!vault.enabled()||appVerified);
             updateLockVisibility();
             if (!lockAuthenticated) { finish(); return; }
@@ -654,7 +655,7 @@ public class MainActivity extends Activity {
         }
         runIo(()->{
             try {
-                JSONArray rows = requestJsonArray(SHORTCUTS_URL);
+                JSONArray rows = loadReservedShortcuts(false);
                 postUi(() -> {
                     if (!isCurrentCommand(request, original)) return;
                     rememberRemoteReservations(rows);
@@ -779,12 +780,30 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private JSONArray loadReservedShortcuts(boolean registering) throws Exception {
+        JSONArray active=requestJsonArray(SHORTCUTS_URL);
+        JSONObject request=new JSONObject().put("action","android_codes");
+        JSONArray all;
+        try{all=api.post(SUPABASE_URL+"/functions/v1/th-windows",request).getJSONArray("codes");}
+        catch(Exception unavailable){
+            if(registering)throw unavailable;
+            all=new JSONArray(prefs.getString("personal_remote_reserved_v1","[]"));
+        }
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
+        for(int i=0;i<active.length();i++)seen.add(active.getJSONObject(i).getString("code"));
+        for(int i=0;i<all.length();i++){
+            String code=all.getString(i);
+            if(seen.add(code))active.put(new JSONObject().put("code",code).put("is_active",false));
+        }
+        return active;
+    }
+
     private void rememberRemoteReservations(JSONArray rows) {
         shortcuts = rows;
         JSONArray codes = new JSONArray();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (row != null && row.optBoolean("is_active", false)) codes.put(row.optString("code"));
+            if (row != null && row.optString("code").matches("[0-9*#]{1,12}")) codes.put(row.optString("code"));
         }
         prefs.edit().putString("personal_remote_reserved_v1", codes.toString()).apply();
     }
@@ -904,7 +923,7 @@ public class MainActivity extends Activity {
                 // New registrations require a fresh authoritative server response.
                 runIo(() -> {
                     try {
-                        JSONArray rows = requestJsonArray(SHORTCUTS_URL);
+                        JSONArray rows = loadReservedShortcuts(true);
                         postUi(() -> {
                             if (!"personal_commands".equals(currentPage) || (isLockEnabled() && !lockAuthenticated)) return;
                             rememberRemoteReservations(rows);
@@ -1297,7 +1316,7 @@ public class MainActivity extends Activity {
                 voiceMicButton = null;
                 voiceMicStatusView = null;
                 showDialer();
-                toast("مکالمه توسط طرف مقابل پایان یافت.");
+                toast("ارتباط مکالمه پایان یافت.");
             }
         });
     }
@@ -1967,10 +1986,10 @@ public class MainActivity extends Activity {
             Intent i = km != null && km.isDeviceSecure()
                     ? km.createConfirmDeviceCredentialIntent("قفل تلفن هوشمند","برای ورود، هویت خود را تأیید کنید.") : null;
             if (i == null) throw new IllegalStateException("Device credential unavailable");
-            lockPromptShown = true;
+            lockPromptShown = true;awaitingDevice=true;
             startActivityForResult(i, REQUEST_DEVICE_LOCK);
         } catch (RuntimeException e) {
-            lockPromptShown = false;
+            lockPromptShown = false;awaitingDevice=false;
             lockAuthenticated = false;
             updateLockVisibility();
             toast("احراز هویت امن دستگاه در دسترس نیست. قفل صفحه را در تنظیمات اندروید فعال کنید.");
@@ -2009,7 +2028,7 @@ public class MainActivity extends Activity {
     private void loadShortcuts() {
         runIo(()->{
             try{
-                JSONArray rows=requestJsonArray(SHORTCUTS_URL);
+                JSONArray rows=loadReservedShortcuts(false);
                 postUi(() -> rememberRemoteReservations(rows));
             }catch(Exception ignored){}
         });
