@@ -41,7 +41,7 @@ export function host(op,value='',code='',previous=''){
   })
 }
 export async function api(fn,data,signal){
-  const r=await fetch(url+'/functions/v1/'+fn,{method:'POST',headers:{apikey,'content-type':'application/json'},cache:'no-store',body:JSON.stringify(data),signal})
+  const r=await fetch(url+'/functions/v1/'+fn,{method:'POST',headers:{apikey,'content-type':'application/json'},cache:'no-store',redirect:'error',body:JSON.stringify(data),signal})
   const body=await r.json()
   if(!r.ok||body.error)throw Object.assign(new Error(body.message||'درخواست انجام نشد. دسترسی یا اتصال را بررسی کنید.'),{reason:body.error})
   return body
