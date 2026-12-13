@@ -38,6 +38,14 @@ jobs:
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/fonts/ttf/Vazirmatn-${weight}.ttf" -o "app/src/main/assets/fonts/Vazirmatn-${weight}.ttf"
           done
       - run: gradle --no-daemon --stacktrace --continue lintDebug testDebugUnitTest assembleDebug
+      - name: Save internal debug APK and checksum
+        run: |
+          cd app/build/outputs/apk/debug
+          sha256sum app-debug.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-only
+          path: app/build/outputs/apk/debug/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -50,6 +58,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - run: python3 tests/check-native.py
       - name: Check JavaScript syntax
         run: |
           python3 - <<'PY'

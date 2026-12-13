@@ -332,6 +332,7 @@
       <nav class="sidebar-nav" aria-label="منوی اصلی">
         <div class="nav-caption">مدیریت سامانه</div>
         <button class="nav-link active" data-page="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg> نمای کلی</button>
+        <button class="nav-link" data-page="windows" data-publisher-only="true">نسخه و تنظیمات ویندوز</button>
         <button class="nav-link" data-page="releases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg> نسخه‌های منتشرشده</button>
         <button class="nav-link" data-page="publish" data-publisher-only="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg> انتشار نسخه جدید</button>
         <div class="nav-caption" style="margin-top:18px">تنظیمات و گزارش‌ها</div>
@@ -425,6 +426,38 @@
           <div class="section-title"><div><h2>تاریخچه نسخه‌ها</h2><p>نسخه فعال برنامه در بالای فهرست نمایش داده می‌شود.</p></div><span id="releaseCount" class="pill info">۰ نسخه</span></div>
           <div id="releaseTable"></div>
         </section>
+      </section>
+
+      <section id="page-windows" class="page-view">
+        <div class="page-heading"><div><h1>ویندوز</h1><p>برای انتشار به حساب مالک یا ناشر و ورود دومرحله‌ای نیاز دارید.</p></div><button id="winRefresh" class="btn">تازه‌سازی</button></div>
+        <section class="panel-card form-card">
+          <h2>ارسال نصب‌کنندهٔ EXE</h2>
+          <p>فایل و مشخصات باید با ساخت تأییدشده در GitHub Actions یکسان باشند. پس از تطبیق SHA-256، پیش‌نویس در فهرست پایین نمایش داده می‌شود.</p>
+          <form id="winForm" class="form-stack">
+            <div class="form-grid">
+              <label class="field">نام نسخه<input class="control" required name="version_name" placeholder="1.0.0" maxlength="40"></label>
+              <label class="field">شماره ساخت<input class="control" required name="version_code" type="number" min="1" max="2100000000"></label>
+              <label class="field">حداقل نسخهٔ ویندوز<input class="control" required name="os" value="Windows 10 2004+ / 11" maxlength="120"></label>
+              <label class="field">معماری<select class="control" name="arch"><option>x64</option></select></label>
+              <label class="field">کانال<select class="control" name="channel"><option value="stable">پایدار</option><option value="beta">آزمایشی</option></select></label>
+              <label class="field">به‌روزرسانی<select class="control" name="update_policy"><option value="optional">اختیاری</option><option value="forced">اجباری</option></select></label>
+              <label class="field">درصد انتشار<input class="control" name="rollout_percent" type="number" min="0" max="100" required value="100"></label>
+              <label class="field">نصب‌کننده<input id="winFile" class="control" type="file" accept=".exe" required></label>
+            </div>
+            <label class="field">توضیحات تغییرات<textarea class="control" name="release_notes" maxlength="2000" required></textarea></label>
+            <button type="submit" class="btn primary" id="winSubmit">آپلود و ذخیرهٔ پیش‌نویس</button>
+          </form>
+          <p id="winStatus" role="status" style="overflow-wrap:anywhere"></p>
+        </section>
+        <div id="winBuilds" style="overflow-wrap:anywhere"></div>
+        <section class="panel-card"><h2>آمار ویندوز</h2><p id="winStats"></p><p id="winErrors"></p></section>
+        <form class="panel-card form-stack" id="winSettings" hidden>
+          <h2>تنظیمات و اطلاعیه‌های ویندوز</h2>
+          <label class="field">پیام توقف اتاق‌های ویندوز (خالی برای فعال‌سازی)<input class="control" id="winMaintenance" maxlength="400"></label>
+          <label class="field">اطلاعیه‌ها، هرکدام در یک سطر<textarea class="control" id="winAnnouncements" maxlength="4000"></textarea></label>
+          <label class="field">فرمان‌ها، هر سطر مانند 4567=114 یا 4578=reserved<textarea id="winShortcuts" dir="ltr" class="control" maxlength="3000"></textarea></label>
+          <button type="submit" class="btn primary">ذخیره تنظیمات ویندوز</button>
+        </form>
       </section>
 
       <section id="page-publish" class="page-view">
@@ -620,6 +653,8 @@
     const $ = (id) => document.getElementById(id);
     let currentUser = null;
     let currentRole = "viewer";
+    const { windowsAdmin } = await import("./windows-admin.js");
+    const windowsPanel=windowsAdmin({db,url:SUPABASE_URL,key:SUPABASE_KEY,role:()=>currentRole,toast});
     let releases = [];
     let creatorName = "";
     let currentPage = "overview";
@@ -691,7 +726,7 @@
     }
     function pageTitle(page) {
       return {
-        overview:"نمای کلی",
+        overview:"نمای کلی",windows:"ویندوز",
         releases:"نسخه‌های منتشرشده",
         publish:"انتشار نسخه جدید",
         settings:"اطلاعات سازنده و تنظیمات",
@@ -705,7 +740,7 @@
     }
     function showPage(page) {
       const ownerPages = ["settings","shortcuts","admins"];
-      const publisherPages = ["publish","announcements"];
+      const publisherPages = ["publish","announcements","windows"];
       if (ownerPages.includes(page) && currentRole !== "owner") { toast("این بخش فقط برای مدیر اصلی فعال است.","error"); return; }
       if (publisherPages.includes(page) && !["owner","publisher"].includes(currentRole)) { toast("دسترسی انتشار برای حساب شما فعال نیست.","error"); return; }
       const target = $("page-" + page);
@@ -717,6 +752,7 @@
       $("currentPageTitle").textContent = pageTitle(page);
       $("sidebar").classList.remove("open");
       $("mobileOverlay").classList.remove("show");
+      if(page==="windows")windowsPanel.load();
       if (page === "activity") loadActivity();
       if (page === "releases") renderReleases();
       if (page === "shortcuts") loadShortcuts();
@@ -991,6 +1027,7 @@
     });
 
     function clearSessionUI(){
+      windowsPanel.clear();
       if(supportPollTimer){clearInterval(supportPollTimer);supportPollTimer=null;}
       currentUser=null;currentRole="viewer";currentMfaRequired=false;
       pendingLoginFactorId=null;pendingLoginChallengeId=null;

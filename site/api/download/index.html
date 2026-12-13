@@ -2,12 +2,12 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#090b10">
-<meta name="description" content="دانلود آخرین نسخه رسمی برنامه تلفن هوشمند برای اندروید">
-<title>دانلود تلفن هوشمند | نسخه رسمی اندروید</title>
+<meta name="description" content="دانلود آخرین نسخه رسمی برنامه تلفن هوشمند برای اندروید و ویندوز">
+<title>دانلود تلفن هوشمند | نسخه رسمی اندروید و ویندوز</title>
 <style>
 :root{color-scheme:dark;--bg:#090b10;--card:#111722;--line:#283344;--text:#f4f6fa;--muted:#9aa6b6;--red:#f04452}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 8%,#45151f 0,transparent 34%),radial-gradient(ellipse at 90% 92%,#172032 0,transparent 32%),var(--bg);color:var(--text);font-family:Vazirmatn,Tahoma,"Segoe UI",Arial,sans-serif;display:grid;place-items:center;padding:24px}
-.shell{width:min(620px,100%)}.brand{display:flex;align-items:center;gap:12px;margin:0 0 18px}.mark{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(145deg,#2c303a,#0b0d12);border:1px solid #71313b;color:#ff5360;font-size:23px;font-weight:900}.brand strong{display:block;font-size:16px}.brand small{display:block;color:var(--muted);margin-top:4px}
+.shell{width:min(1100px,100%);min-width:0}.platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));gap:20px}.card{min-width:0}.checksum{direction:ltr;overflow-wrap:anywhere}.btn{cursor:pointer}.btn[disabled]{opacity:.55;cursor:default}.brand{display:flex;align-items:center;gap:12px;margin:0 0 18px}.mark{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(145deg,#2c303a,#0b0d12);border:1px solid #71313b;color:#ff5360;font-size:23px;font-weight:900}.brand strong{display:block;font-size:16px}.brand small{display:block;color:var(--muted);margin-top:4px}
 .card{border:1px solid var(--line);border-radius:24px;background:linear-gradient(155deg,#151c28,#0e131b);padding:clamp(22px,5vw,38px);box-shadow:0 28px 80px #0008}.eyebrow{font-size:11px;color:#ff8790;font-weight:800;letter-spacing:.04em}h1{font-size:clamp(26px,5vw,36px);margin:10px 0 7px}.lead{color:var(--muted);font-size:13px;line-height:2;margin:0 0 24px}
 .status{border:1px solid var(--line);background:#0b111a;border-radius:14px;padding:14px;font-size:12px;line-height:2;color:#cbd5e1}.status.error{border-color:#71313b;color:#ffb5bc}.release{display:none;margin-top:18px}.version{font-size:23px;font-weight:900}.meta{display:flex;flex-wrap:wrap;gap:8px;margin:13px 0}.chip{border:1px solid #344153;border-radius:999px;padding:6px 10px;color:#c4cfdd;font-size:11px}.notes{color:#bac5d3;font-size:12px;line-height:2;white-space:pre-line;margin:12px 0 18px}
 .btn{width:100%;min-height:50px;border:0;border-radius:13px;background:linear-gradient(120deg,var(--red),#c82b3c);color:white;font:inherit;font-weight:800;display:flex;align-items:center;justify-content:center;text-decoration:none;box-shadow:0 10px 26px #d52d3a28}.btn[aria-disabled=true]{opacity:.5;pointer-events:none}.checksum{margin-top:16px;color:#8492a5;font-size:10px;line-height:1.9;word-break:break-all}.foot{margin-top:18px;text-align:center;color:#718095;font-size:11px;line-height:2}.foot a{color:#ff8790;text-decoration:none}@media(max-width:480px){body{padding:16px}.card{border-radius:19px}}
@@ -15,12 +15,20 @@
 </head>
 <body>
 <main class="shell">
-<div class="brand"><div class="mark">TH</div><div><strong>تلفن هوشمند</strong><small>مرکز دریافت نسخه رسمی اندروید</small></div></div>
-<section class="card">
-<div class="eyebrow">OFFICIAL ANDROID RELEASE</div><h1>دانلود برنامه</h1><p class="lead">آخرین نسخه منتشرشده را مستقیماً از مخزن رسمی برنامه دریافت کن.</p>
+<div class="brand"><div class="mark">TH</div><div><strong>تلفن هوشمند</strong><small>مرکز دریافت نسخه رسمی اندروید و ویندوز</small></div></div>
+<div class="platforms"><section class="card">
+<div class="eyebrow">OFFICIAL ANDROID RELEASE</div><h1>تلفن هوشمند اندروید</h1><p class="lead">آخرین نسخه منتشرشده را از سامانهٔ رسمی برنامه دریافت کنید.</p>
 <div id="status" class="status" role="status">در حال بررسی آخرین نسخه منتشرشده...</div>
-<div id="release" class="release"><div id="version" class="version"></div><div class="meta"><span id="versionCode" class="chip"></span><span id="channel" class="chip">کانال پایدار</span><span class="chip">APK امضاشده</span></div><p id="notes" class="notes"></p><a id="download" class="btn" href="#" aria-disabled="true">دانلود فایل APK</a><div id="checksum" class="checksum"></div></div>
+<div id="release" class="release"><div id="version" class="version"></div><div class="meta"><span id="versionCode" class="chip"></span><span id="channel" class="chip">کانال پایدار</span><span class="chip">اندروید ۶ یا جدیدتر</span><span class="chip" id="size"></span></div><p id="notes" class="notes"></p><a id="download" class="btn" href="#" aria-disabled="true">دانلود فایل APK</a><div id="checksum" class="checksum"></div></div>
 </section>
+<section class="card">
+<div class="eyebrow">OFFICIAL WINDOWS RELEASE</div><h1>تلفن هوشمند ویندوز</h1>
+<p class="lead">برنامهٔ دسکتاپ برای ویندوز ۱۰ و ۱۱ با پیش‌نیاز WebView2 و ‎.NET Framework 4.8</p>
+<div id="winStatus" class="status" role="status">در حال بررسی آخرین نسخه منتشرشده…</div>
+<div id="winRelease" class="release"><div id="winVersion" class="version"></div><div class="meta" id="winMeta"></div>
+<p id="winNotes" class="notes"></p><button class="btn" id="winDownload" disabled>دانلود فایل EXE</button>
+<div id="winChecksum" class="checksum"></div></div>
+</section></div>
 <div class="foot">فقط فایل منتشرشده در سامانه رسمی نمایش داده می‌شود.<br><a href="../../">بازگشت به سامانه مدیریت</a></div>
 </main>
 <script type="module">
@@ -30,26 +38,66 @@ const BUCKET="telefon-hooshmand-apks";
 const statusBox=document.getElementById("status"),releaseBox=document.getElementById("release"),downloadLink=document.getElementById("download");
 function fail(message){statusBox.textContent=message;statusBox.classList.add("error");}
 async function loadLatestRelease(){
- const query=new URLSearchParams({select:"version_name,version_code,release_notes,apk_object_path,apk_sha256,channel,published_at",is_published:"eq.true",channel:"eq.stable",order:"version_code.desc",limit:"1"});
+ const query=new URLSearchParams({select:"is_published,version_name,version_code,release_notes,apk_object_path,apk_sha256,channel,published_at",is_published:"eq.true",channel:"eq.stable",order:"version_code.desc",limit:"1"});
  const response=await fetch(SUPABASE_URL+"/rest/v1/th_app_releases?"+query.toString(),{headers:{apikey:SUPABASE_KEY,Accept:"application/json"},cache:"no-store"});
  if(!response.ok)throw new Error("دریافت اطلاعات نسخه از سامانه ناموفق بود (HTTP "+response.status+").");
  const rows=await response.json(),release=rows&&rows[0];
  if(!release||!release.apk_object_path)throw new Error("هنوز نسخه پایدار قابل دانلودی منتشر نشده است.");
- if(release.channel!=="stable"||!Number.isInteger(release.version_code)||release.version_code<1||!/^releases\/[0-9]+\/[A-Za-z0-9._-]+\.apk$/.test(release.apk_object_path)||! /^[0-9a-f]{64}$/i.test(release.apk_sha256||""))throw new Error("اطلاعات نسخه رسمی معتبر نیست.");
+ if(release.is_published!==true||!release.published_at||!release.apk_object_path.startsWith("releases/"+release.version_code+"/")||release.channel!=="stable"||!Number.isInteger(release.version_code)||release.version_code<1||!/^releases\/[0-9]+\/[A-Za-z0-9._-]+\.apk$/.test(release.apk_object_path)||! /^[0-9a-f]{64}$/i.test(release.apk_sha256||""))throw new Error("اطلاعات نسخه رسمی معتبر نیست.");
  const encodedPath=release.apk_object_path.split("/").map(encodeURIComponent).join("/");
  const fileUrl=SUPABASE_URL+"/storage/v1/object/public/"+BUCKET+"/"+encodedPath;
  const check=await fetch(fileUrl,{method:"HEAD",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
  if(!check.ok||Number(check.headers.get("content-length")||0)<1024)throw new Error("فایل نسخه رسمی در دسترس نیست.");
+ document.getElementById("size").textContent=size(check.headers.get("content-length"));
  document.getElementById("version").textContent="نسخه "+release.version_name;
  document.getElementById("versionCode").textContent="کد ساخت "+release.version_code;
  document.getElementById("channel").textContent=release.channel==="beta"?"کانال آزمایشی":"کانال پایدار";
  document.getElementById("notes").textContent=release.release_notes||"آخرین نسخه رسمی تلفن هوشمند.";
  downloadLink.href=fileUrl;downloadLink.download="TelefonHooshmand-v"+release.version_name+".apk";downloadLink.setAttribute("aria-disabled","false");
  document.getElementById("checksum").textContent="SHA-256: "+release.apk_sha256;
- if(release.published_at){const d=new Date(release.published_at);if(!Number.isNaN(d.getTime()))document.getElementById("versionCode").textContent+=" · "+d.toLocaleDateString("fa-IR");}
+ if(release.published_at){const d=new Date(release.published_at);if(!Number.isNaN(d.getTime()))document.getElementById("versionCode").textContent+=" · "+d.toLocaleDateString("fa-IR",{timeZone:"Asia/Tehran"});}
  releaseBox.style.display="block";statusBox.textContent="آخرین نسخه رسمی آماده دریافت است.";
- if(new URLSearchParams(location.search).get("direct")==="1")location.assign(fileUrl);
+ if(direct==="android")location.assign(fileUrl);
 }
+const query=new URLSearchParams(location.search);
+const direct=query.get("direct")==="1"?(query.has("platform")?query.get("platform"):"android"):"";
+const size=bytes=>new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2}).format(bytes/1048576)+" مگابایت";
+const byId=id=>document.getElementById(id);
+async function windows(body){
+  const res=await fetch(SUPABASE_URL+"/functions/v1/th-windows",{method:"POST",headers:{apikey:SUPABASE_KEY,"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(90000)});
+  if(!res.ok)throw Error("دریافت نسخهٔ ویندوز ممکن نیست.");
+  return res;
+}
+async function loadWindows(){
+  const {release:r}=await (await windows({action:"latest"})).json();
+  if(!r){byId('winStatus').textContent="هنوز نسخهٔ پایدار ویندوز برای دریافت عمومی منتشر نشده است.";return}
+  if(r.is_published!==true||r.channel!=="stable"||r.rollout_percent!==100||!/^[a-f0-9]{64}$/.test(r.sha256)||
+    !Number.isInteger(r.version_code)||r.version_code<1||!Number.isInteger(r.bytes)||r.bytes<65536||r.bytes>16777216||
+    !r.published_at||!Number.isFinite(Date.parse(r.published_at))||!['NotSigned','Valid'].includes(r.signature)||
+    r.arch!=="x64"||!/^\d+\.\d+\.\d+$/.test(r.version_name))throw Error("اطلاعات ساخت ویندوز معتبر نیست.");
+  byId('winVersion').textContent="نسخه "+r.version_name;
+  for(const label of ["ساخت "+r.version_code,r.os,r.arch,size(r.bytes),new Date(r.published_at).toLocaleDateString("fa-IR",{timeZone:"Asia/Tehran"}),r.signature==="Valid"?"امضای معتبر":"فاقد امضای دیجیتال"]){
+    const span=document.createElement("span");span.className="chip";span.textContent=label;byId('winMeta').append(span)
+  }
+  byId('winNotes').textContent=r.release_notes;
+  byId('winChecksum').textContent="SHA-256: "+r.sha256;
+  const btn=byId('winDownload'),status=byId('winStatus');
+  byId('winRelease').style.display="block";status.textContent="فایل پس از بررسی SHA-256 ذخیره می‌شود.";
+  btn.disabled=false;
+  btn.onclick=async()=>{
+    btn.disabled=true;status.textContent="در حال دریافت و بررسی فایل…";
+    try{
+      const data=await (await windows({action:"download",sha256:r.sha256})).arrayBuffer();
+      const sum=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),b=>b.toString(16).padStart(2,"0")).join("");
+      if(sum!==r.sha256||data.byteLength!==r.bytes)throw Error("هش فایل تطبیق ندارد. دریافت متوقف شد.");
+      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:"application/octet-stream"}));
+      a.download="TelefonHooshmand-"+r.version_name+"-x64.exe";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+      status.textContent="هش فایل تأیید شد.";
+    }catch(e){status.textContent=e.message||"دریافت فایل انجام نشد."}finally{btn.disabled=false}
+  };
+  if(direct==="windows")btn.click();
+}
+loadWindows().catch(()=>{byId("winStatus").textContent="اطلاعات ویندوز در دسترس نیست. کمی بعد دوباره تلاش کنید."});
 loadLatestRelease().catch(error=>fail(error.message||"خطا در دریافت نسخه."));
 </script>
 </body></html>

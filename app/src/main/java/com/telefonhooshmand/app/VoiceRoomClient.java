@@ -65,9 +65,11 @@ public final class VoiceRoomClient {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build();
 
-    private WebSocket socket;
+    private volatile WebSocket socket;
     private PeerConnectionFactory factory;
     private PeerConnection peer;
     private AudioSource audioSource;
@@ -102,7 +104,8 @@ public final class VoiceRoomClient {
     private boolean remoteDescriptionSet;
     private boolean receivedOffer;
     private boolean micEnabled;
-    private boolean callConnected;
+    private volatile boolean callConnected;
+    boolean isConnected(){return !closed && callConnected;}
 
     private final Runnable realtimeHeartbeat = new Runnable() {
         @Override public void run() {
@@ -138,7 +141,9 @@ public final class VoiceRoomClient {
                     body.put("room_id", roomId);
                     body.put("participant_token", participantToken);
                     postFunction(body);
-                } catch (Exception ignored) {}
+                } catch (RoomApiException error) {
+                    if (error.isTerminalRoomError()) main.post(() -> endFromRemote());
+                } catch (Exception ignored) { /* Transient network failure: retry next heartbeat. */ }
             });
             main.postDelayed(this, 60000);
         }
@@ -213,39 +218,37 @@ public final class VoiceRoomClient {
 
     private JSONObject postFunction(JSONObject body) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(FUNCTION_URL).openConnection();
-        connection.setRequestMethod("POST");
-        connection.setConnectTimeout(12000);
-        connection.setReadTimeout(15000);
-        connection.setDoOutput(true);
-        connection.setRequestProperty("apikey", SUPABASE_KEY);
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        connection.setRequestProperty("Accept", "application/json");
-        try (OutputStream output = connection.getOutputStream()) {
-            output.write(body.toString().getBytes("UTF-8"));
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(12000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("apikey", SUPABASE_KEY);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            byte[] request = body.toString().getBytes("UTF-8");
+            connection.setFixedLengthStreamingMode(request.length);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(request);
+            }
+            int status = connection.getResponseCode();
+            InputStream input = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+            String response = readAll(input);
+            if (status < 200 || status >= 300) {
+                String code = "";
+                try { code = new JSONObject(response).optString("error", ""); } catch (Exception ignored) {}
+                throw new RoomApiException(status, code);
+            }
+            return response.isEmpty() ? new JSONObject() : new JSONObject(response);
+        } finally {
+            connection.disconnect();
         }
-        int status = connection.getResponseCode();
-        InputStream input = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-        String response = readAll(input);
-        connection.disconnect();
-        JSONObject parsed = response.isEmpty() ? new JSONObject() : new JSONObject(response);
-        if (status < 200 || status >= 300) {
-            String error = parsed.optString("message", parsed.optString("error", "خطای ارتباط با سرور"));
-            throw new IllegalStateException(error);
-        }
-        return parsed;
     }
 
     private String readAll(InputStream input) throws Exception {
         if (input == null) return "";
-        try (InputStream stream = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = stream.read(buffer)) != -1) {
-                if(output.size()+count>262144)throw new IllegalStateException("Response too large");
-                output.write(buffer, 0, count);
-            }
-            return new String(output.toByteArray(), "UTF-8");
-        }
+        return new String(com.telefonhooshmand.app.network.JsonApi.readBounded(input, 262144), "UTF-8");
     }
 
     private void fetchIceServers() {
@@ -323,10 +326,13 @@ public final class VoiceRoomClient {
                     join.put("payload", payload);
                     join.put("ref", joinRef);
                     join.put("join_ref", joinRef);
-                    webSocket.send(join.toString());
+                    if (!webSocket.send(join.toString())) {
+                        failSignaling("ارسال درخواست ورود به اتاق ناموفق بود.");
+                        return;
+                    }
                     notifyStatus("در حال اتصال به اتاق...");
                 } catch (Exception e) {
-                    notifyError("آماده‌سازی ارتباط زنده ناموفق بود.");
+                    failSignaling("آماده‌سازی ارتباط زنده ناموفق بود.");
                 }
             }
 
@@ -335,11 +341,11 @@ public final class VoiceRoomClient {
             }
 
             @Override public void onFailure(WebSocket webSocket, Throwable error, Response response) {
-                if (!closed) notifyError("ارتباط زنده قطع شد. اینترنت و اتصال به نقطه اتصال را بررسی کنید.");
+                failSignaling("ارتباط زنده قطع شد. برای اتصال مجدد، دوباره وارد اتاق شوید.");
             }
 
             @Override public void onClosed(WebSocket webSocket, int code, String reason) {
-                if (!closed) notifyStatus("ارتباط با اتاق بسته شد.");
+                failSignaling("ارتباط با اتاق بسته شد.");
             }
         });
     }
@@ -359,13 +365,17 @@ public final class VoiceRoomClient {
                         notifyStatus("اتاق ساخته شد؛ منتظر نفر دوم هستیم.");
                     } else {
                         notifyStatus("به اتاق متصل شدی؛ منتظر برقراری تماس...");
-                        main.post(() -> listener.onRoomJoined());
+                        main.post(() -> { if (!closed) listener.onRoomJoined(); });
                         main.removeCallbacks(peerReadyRetry);
                         main.post(peerReadyRetry);
                     }
                 } else if (payload != null && "error".equals(payload.optString("status"))) {
-                    notifyError("ورود به کانال مکالمه رد شد. دوباره تلاش کنید.");
+                    failSignaling("ورود به کانال مکالمه رد شد. دوباره تلاش کنید.");
                 }
+                return;
+            }
+            if (topic.equals(message.optString("topic")) && ("phx_error".equals(event) || "phx_close".equals(event))) {
+                failSignaling("ارتباط زنده اتاق پایان یافت.");
                 return;
             }
             if (!channelJoined || !topic.equals(message.optString("topic")) || !"broadcast".equals(event) || payload == null) return;
@@ -442,15 +452,31 @@ public final class VoiceRoomClient {
             } catch (Exception ignored) {}
             return;
         }
-        if ("hangup".equals(name)) {
-            closed = true;
-            main.removeCallbacks(peerReadyRetry);
-            main.removeCallbacks(realtimeHeartbeat);
-            main.removeCallbacks(roomHeartbeat);
-            main.post(() -> listener.onEnded());
-            disposeRtc();
-            closeSocket();
-        }
+        if ("hangup".equals(name)) endFromRemote();
+    }
+
+    // A terminal signaling failure is not an ICE reconnect: stop local audio and
+    // release the server room rather than silently leaving a microphone active.
+    private void failSignaling(String message) {
+        main.post(() -> {
+            if (closed) return;
+            leave();
+            listener.onError(message);
+            listener.onEnded();
+        });
+    }
+
+    // Called on the main thread: a server-confirmed invalid/closed room must not
+    // retain a live microphone, peer connection, or heartbeat.
+    private void endFromRemote() {
+        if (closed) return;
+        closed = true;
+        main.removeCallbacks(peerReadyRetry);
+        main.removeCallbacks(realtimeHeartbeat);
+        main.removeCallbacks(roomHeartbeat);
+        closeSocket();
+        disposeRtc();
+        listener.onEnded();
     }
 
     private void sendSignal(String name, JSONObject signal) {
@@ -505,8 +531,10 @@ public final class VoiceRoomClient {
                             main.post(() -> { if(!closed)listener.onCallConnected(); });
                         }
                     } else if (state == PeerConnection.IceConnectionState.FAILED) {
+                        callConnected=false;
                         notifyError("ارتباط صوتی برقرار نشد؛ اینترنت یا دسترسی شبکه به سرور واسط TURN را بررسی کنید.");
                     } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                        callConnected=false;
                         notifyStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
                     }
                 }
@@ -711,6 +739,7 @@ public final class VoiceRoomClient {
     }
 
     public void setMicEnabled(boolean enabled) {
+        if (closed) return;
         micEnabled = enabled;
         if (localAudio != null) localAudio.setEnabled(enabled);
         main.post(() -> { if(!closed)listener.onMicChanged(enabled); });
@@ -784,7 +813,7 @@ public final class VoiceRoomClient {
         if (message.contains("too_many_attempts")) return "تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید.";
         if (message.contains("invalid_room_code")) return "کد اتصال باید شش رقم باشد.";
         if (message.contains("Failed to connect") || message.contains("timeout")) return "اتصال اینترنت برقرار نیست.";
-        return fallback + " (" + message + ")";
+        return fallback;
     }
 
     private abstract static class SimpleSdpObserver implements SdpObserver {
