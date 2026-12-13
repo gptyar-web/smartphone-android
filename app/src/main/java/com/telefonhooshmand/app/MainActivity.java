@@ -947,7 +947,7 @@ public class MainActivity extends Activity {
                 voiceMicButton = null;
                 voiceMicStatusView = null;
                 showDialer();
-                toast("مکالمه توسط طرف مقابل پایان یافت.");
+                toast("ارتباط مکالمه پایان یافت.");
             }
         });
     }
