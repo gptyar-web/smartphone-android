@@ -65,9 +65,11 @@ public final class VoiceRoomClient {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build();
 
-    private WebSocket socket;
+    private volatile WebSocket socket;
     private PeerConnectionFactory factory;
     private PeerConnection peer;
     private AudioSource audioSource;
@@ -323,10 +325,13 @@ public final class VoiceRoomClient {
                     join.put("payload", payload);
                     join.put("ref", joinRef);
                     join.put("join_ref", joinRef);
-                    webSocket.send(join.toString());
+                    if (!webSocket.send(join.toString())) {
+                        failSignaling("ارسال درخواست ورود به اتاق ناموفق بود.");
+                        return;
+                    }
                     notifyStatus("در حال اتصال به اتاق...");
                 } catch (Exception e) {
-                    notifyError("آماده‌سازی ارتباط زنده ناموفق بود.");
+                    failSignaling("آماده‌سازی ارتباط زنده ناموفق بود.");
                 }
             }
 
@@ -335,11 +340,11 @@ public final class VoiceRoomClient {
             }
 
             @Override public void onFailure(WebSocket webSocket, Throwable error, Response response) {
-                if (!closed) notifyError("ارتباط زنده قطع شد. اینترنت و اتصال به نقطه اتصال را بررسی کنید.");
+                failSignaling("ارتباط زنده قطع شد. برای اتصال مجدد، دوباره وارد اتاق شوید.");
             }
 
             @Override public void onClosed(WebSocket webSocket, int code, String reason) {
-                if (!closed) notifyStatus("ارتباط با اتاق بسته شد.");
+                failSignaling("ارتباط با اتاق بسته شد.");
             }
         });
     }
@@ -359,13 +364,17 @@ public final class VoiceRoomClient {
                         notifyStatus("اتاق ساخته شد؛ منتظر نفر دوم هستیم.");
                     } else {
                         notifyStatus("به اتاق متصل شدی؛ منتظر برقراری تماس...");
-                        main.post(() -> listener.onRoomJoined());
+                        main.post(() -> { if (!closed) listener.onRoomJoined(); });
                         main.removeCallbacks(peerReadyRetry);
                         main.post(peerReadyRetry);
                     }
                 } else if (payload != null && "error".equals(payload.optString("status"))) {
-                    notifyError("ورود به کانال مکالمه رد شد. دوباره تلاش کنید.");
+                    failSignaling("ورود به کانال مکالمه رد شد. دوباره تلاش کنید.");
                 }
+                return;
+            }
+            if (topic.equals(message.optString("topic")) && ("phx_error".equals(event) || "phx_close".equals(event))) {
+                failSignaling("ارتباط زنده اتاق پایان یافت.");
                 return;
             }
             if (!channelJoined || !topic.equals(message.optString("topic")) || !"broadcast".equals(event) || payload == null) return;
@@ -443,6 +452,17 @@ public final class VoiceRoomClient {
             return;
         }
         if ("hangup".equals(name)) endFromRemote();
+    }
+
+    // A terminal signaling failure is not an ICE reconnect: stop local audio and
+    // release the server room rather than silently leaving a microphone active.
+    private void failSignaling(String message) {
+        main.post(() -> {
+            if (closed) return;
+            leave();
+            listener.onError(message);
+            listener.onEnded();
+        });
     }
 
     // Called on the main thread: a server-confirmed invalid/closed room must not
@@ -716,6 +736,7 @@ public final class VoiceRoomClient {
     }
 
     public void setMicEnabled(boolean enabled) {
+        if (closed) return;
         micEnabled = enabled;
         if (localAudio != null) localAudio.setEnabled(enabled);
         main.post(() -> { if(!closed)listener.onMicChanged(enabled); });
