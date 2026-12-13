@@ -39,6 +39,11 @@ call("signal",a,403,session=s1,to=s2,target=guest["me"],data={"test":"offer"})
 offer={"key":str(uuid.uuid4()),"sdp":{"type":"offer","sdp":"v=0\r\n"}}
 call("signal",a,session=s1,to=s2,target=guest["me"],data=offer)
 assert call("sync",b,session=s2)["signals"][0]["payload"]==offer
+candidate={"key":offer["key"],"candidate":{"candidate":"candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host","sdpMid":"0","sdpMLineIndex":0,"usernameFragment":"test"}}
+call("signal",a,session=s1,to=s2,target=guest["me"],data=candidate)
+assert call("sync",b,session=s2)["signals"][-1]["payload"]==candidate
+call("signal",a,403,session=s1,to=s2,target=guest["me"],data={"key":offer["key"],"candidate":{"candidate":""}})
+
 call("leave",a)
 assert call("sync",b)["state"]=="active"
 assert call("sync",a)["owner"]
