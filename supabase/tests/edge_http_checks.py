@@ -114,3 +114,24 @@ assert compat_guest["signaling_mode"]=="legacy" and sync(compat_host)["mode"]=="
 assert send(compat_host,"offer",{"type":"offer","sdp":"legacy"},409)["error"]=="signaling_unavailable"
 assert request("th-voice-room",{"action":"leave",**signal_identity(compat_host)})["success"]
 print("PASS: real HTTP private v2 signaling negotiation, member isolation, role checks, bounds, cursor, idempotency, closed room rejection, no direct table access and legacy browser fallback",flush=True)
+
+# Stage 2: include inactive reservations without returning their targets or labels.
+assert base=="http://127.0.0.1:54321"
+service=os.environ["SERVICE_ROLE_KEY"]
+rows=[{"code":"731234","package_name":"com.gptyar.application","display_name":"Active fixture","is_active":True},
+      {"code":"731235","package_name":"com.gptyar.application","display_name":"Inactive fixture","is_active":False}]
+insert=urllib.request.Request(base+"/rest/v1/th_app_shortcuts",data=json.dumps(rows).encode(),
+    headers={"apikey":service,"Authorization":"Bearer "+service,"Content-Type":"application/json","Prefer":"return=minimal"})
+with urllib.request.urlopen(insert,timeout=10) as res:
+    assert res.status==201
+codes=request("th-personal-codes",{"action":"android_codes"})
+assert set(codes)=={"codes"} and all(isinstance(code,str) for code in codes["codes"])
+assert {"731234","731235"}<=set(codes["codes"])
+public_req=urllib.request.Request(base+"/rest/v1/th_app_shortcuts?select=code&code=in.(731234,731235)",
+    headers={"apikey":key,"Authorization":"Bearer "+key})
+with urllib.request.urlopen(public_req,timeout=10) as res:
+    assert json.load(res)==[{"code":"731234"}]
+assert request("th-personal-codes",{"action":"other"},400)["error"]=="invalid_action"
+assert request("th-personal-codes",{"action":"android_codes","installed_apps":[]},400)["error"]=="invalid_action"
+assert request("th-personal-codes",b"x"*257,413,True)["error"]=="body_too_large"
+print("PASS: real reservation HTTP active/inactive codes, no target/label exposure, unchanged public RLS and bounded input",flush=True)
