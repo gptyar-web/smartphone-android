@@ -160,20 +160,12 @@ begin
    delete from th_groups.signals where sender=m.id or recipient=m.id;
  elsif act='signal' and target.session_id=(b->>'to')::uuid and m.session_id=(b->>'session')::uuid
    and target.seen>clock_at-interval '25 seconds' and jsonb_typeof(b->'data')='object' and octet_length((b->'data')::text)<20000 then
+   -- The authenticated Edge Function canonicalizes SDP and ICE candidates.
+   -- SQL independently enforces the member/session boundary, a UUID
+   -- negotiation key, an object payload and the per-peer storage bound.
    if coalesce(b->'data'->>'key','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-      or ((b->'data'?'sdp')=(b->'data'?'candidate')) then return '{"error":"invalid_signal"}';end if;
-   if b->'data'?'sdp' then
-     if jsonb_typeof(b->'data'->'sdp') is distinct from 'object'
-        or coalesce(b->'data'->'sdp'->>'type','') not in ('offer','answer')
-        or jsonb_typeof(b->'data'->'sdp'->'sdp') is distinct from 'string'
-        or length(coalesce(b->'data'->'sdp'->>'sdp','')) not between 1 and 18000
-     then return '{"error":"invalid_signal"}';end if;
-   else
-     if jsonb_typeof(b->'data'->'candidate') is distinct from 'object'
-        or jsonb_typeof(b->'data'->'candidate'->>'candidate') is distinct from 'string'
-        or length(coalesce(b->'data'->'candidate'->>'candidate','')) not between 1 and 4096
-     then return '{"error":"invalid_signal"}';end if;
-   end if;
+      or ((b->'data') ? 'sdp') = ((b->'data') ? 'candidate')
+   then return '{"error":"invalid_signal"}';end if;
    if (select count(*) from th_groups.signals s where s.room=r.id and s.sender=m.id
        and s.recipient=dest and s.created>clock_at-interval '60 seconds')>=128
    then return '{"error":"signal_limit"}';end if;
