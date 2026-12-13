@@ -47,5 +47,11 @@ jobs:
           assert invalid_group.get("error") in ("revoked","invalid")
           invalid_voice=probe("th-voice-room",{"action":"bad-action"},{400})
           assert isinstance(invalid_voice.get("error"),str)
-          print("PASS: live native backend endpoints respond; no rooms, installers or releases created.",flush=True)
+          support=probe("th-support",{"action":"bad-action","installation_id":"00000000-0000-4000-8000-000000000001","access_token":"0"*64},{400})
+          assert support.get("error")=="unknown_action"
+          telemetry=probe("th-app-telemetry",{}, {400})
+          assert telemetry.get("error")=="invalid_payload"
+          release=probe("th-ci-release-upload",{}, {401})
+          assert release.get("error")=="missing_github_oidc_token"
+          print("PASS: live native, support, telemetry and OIDC release endpoints respond; no rooms, installers or releases created.",flush=True)
           PY
