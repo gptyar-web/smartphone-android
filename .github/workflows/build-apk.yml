@@ -3,6 +3,10 @@ name: Build Android APK
 on:
   push:
     branches: [main]
+    paths:
+      - 'app/**'
+      - 'assets/**'
+      - 'release/notes.fa.txt'
   workflow_dispatch:
     inputs:
       stage:
