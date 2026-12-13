@@ -115,7 +115,8 @@ begin
  select * into m from th_groups.members where secret=p_secret and room=r.id;
  if not found or m.state='removed' then return '{"error":"revoked"}';end if;
  if m.state='pending' then
-   if act in ('sync','status') then return jsonb_build_object('state','pending','room',r.id,'me',m.id);end if;
+   if act='sync' then return '{"state":"pending"}';end if;
+   if act='status' then return jsonb_build_object('state','pending','room',r.id,'me',m.id);end if;
    return '{"error":"pending"}';
  end if;
  if act='status' then return jsonb_build_object('state','active','room',r.id,'me',m.id,'owner',m.owner);end if;
