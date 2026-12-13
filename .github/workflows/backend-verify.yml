@@ -27,6 +27,21 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f supabase/config.toml ]; then supabase init; fi
+          # TOTP is disabled by default in the generated local config.
+          # Modify only this ephemeral runner checkout, never hosted settings.
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          config = Path("supabase/config.toml")
+          original = config.read_text()
+          section = "[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n"
+          pattern = r"(?m)^\[auth\.mfa\.totp\][^\n]*\n[^\[]*"
+          if re.search(pattern, original):
+              updated = re.sub(pattern, lambda _: section + "\n", original, count=1)
+          else:
+              updated = original + "\n" + section
+          config.write_text(updated)
+          PY
           supabase start
       - name: Apply proposed SQL only to runner-local database
         env:
