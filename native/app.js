@@ -123,7 +123,8 @@ async function start(){
   }
   commands=await host('commands')
   history=JSON.parse(sessionStorage.getItem('recent')||'[]')
-  dial()
+  if(boot.session&&JSON.parse(boot.session).last&&!boot.testing)await openRooms()
+  else dial()
   await host('ready')
   if(!boot.testing){
     let reported=false
@@ -133,6 +134,6 @@ async function start(){
       api('th-windows',{action:'config',report:true,build:1,error:'startup',installation:identity.installation_id}).catch(()=>{})
     })
   }
-  if(!boot.testing)(settings.auto?updates(false):refresh(true)).catch(()=>tell('حالت آفلاین · فرمان‌های ذخیره‌شده در دسترس‌اند.'))
+  if(!boot.testing)(settings.auto&&!JSON.parse(boot.session||"{}").last?updates(false):refresh(true)).catch(()=>tell('حالت آفلاین · فرمان‌های ذخیره‌شده در دسترس‌اند.'))
 }
 start().catch(e=>tell('راه‌اندازی انجام نشد. '+e.message))

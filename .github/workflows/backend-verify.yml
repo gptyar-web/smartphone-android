@@ -86,6 +86,24 @@ jobs:
             SERVICE_ROLE_KEY="$(supabase status -o env 2>/dev/null | sed -n 's/^SERVICE_ROLE_KEY="//p' | tr -d '"')" python3 supabase/tests/panel_upload.py
             node tests/panel_upload.mjs
           fi
+          node tests/room-ui.mjs
+      - name: Prepare a versioned migration from the tested native definitions
+        run: |
+          set -euo pipefail
+          supabase migration new --help >/dev/null
+          supabase migration new th_native_v1
+          file=$(find supabase/migrations -name '*_th_native_v1.sql' -type f)
+          test -f "$file"
+          for part in th_native_quota_v1 th_groups_v1 th_windows_v1; do
+            sed -E '/^(begin|commit);$/d' "supabase/pending/$part.sql" >> "$file"
+          done
+          mkdir -p native-migration
+          cp "$file" native-migration/
+          (cd native-migration && sha256sum *.sql > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-native-migration
+          path: native-migration/
       - name: Stop isolated stack
         if: always()
         run: supabase stop --no-backup

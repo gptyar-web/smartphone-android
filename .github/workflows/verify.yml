@@ -58,6 +58,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - run: python3 tests/check-native.py
       - name: Check JavaScript syntax
         run: |
           python3 - <<'PY'

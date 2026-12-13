@@ -126,6 +126,7 @@ public class MainActivity extends Activity {
     private AppGate gate;
     private DeviceVault vault;
     private GroupView group;
+    private boolean checkedMembership;
     private final Handler gateHandler=new Handler(Looper.getMainLooper());
     private final Runnable monitorCall=new Runnable(){
         @Override public void run(){
@@ -238,7 +239,7 @@ public class MainActivity extends Activity {
             gate.verify(true,()->{
                 lockPromptShown=false;appVerified=true;
                 if(!prefs.getBoolean("biometric_lock",false)){
-                    lockAuthenticated=true;updateLockVisibility();
+                    lockAuthenticated=true;updateLockVisibility();restoreMembership();
                     if("personal_commands".equals(currentPage))showPersonalCommands();
                     loadAnnouncements();
                     if(prefs.getBoolean("auto_updates",true))checkForUpdates(false);
@@ -248,7 +249,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();resumed=true;
-        callChanged();updateLockVisibility();requireAccess();
+        callChanged();updateLockVisibility();requireAccess();restoreMembership();
         if (accessGranted()&&pendingUpdateFile != null && pendingUpdateFile.exists() && canInstallPackages()) {
             File f = pendingUpdateFile;
             pendingUpdateFile = null;
@@ -269,6 +270,21 @@ public class MainActivity extends Activity {
     }
     private boolean isLockEnabled() {
         return prefs!=null&&(prefs.getBoolean("biometric_lock",false)||vault!=null&&vault.enabled());
+    }
+    private void restoreMembership(){
+        if(checkedMembership||!resumed||!accessGranted()||BuildConfig.TH_OFFLINE_TEST)return;
+        checkedMembership=true;
+        runIo(()->{
+            try{
+                String state=vault.read("membership");
+                if(!state.isEmpty()&&!new JSONObject(state).isNull("last")){
+                    postUi(()->{
+                        if(resumed&&accessGranted()&&"dialer".equals(currentPage)&&enteredNumber.length()==0
+                            &&group==null&&!maintenanceActive&&voiceFeatureEnabled&&!updateDialogShown)openGroup();
+                    });
+                }
+            }catch(Exception e){postUi(()->toast("بازگرداندن عضویت محفوظ ممکن نشد."));}
+        });
     }
     private void openGroup(){
         if(!accessGranted())return;

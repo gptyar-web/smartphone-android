@@ -65,19 +65,32 @@ class Room{
       this.mic.textContent=mic?'قطع میکروفون':'روشن کردن میکروفون'
       this.mic.className=mic?'primary':''
       this.audio.textContent='ارتباط صوتی با '+count+' نفر'+(relay===false?' · بدون سرور واسط':'')
-    })
-    this.reconnect=()=>{if(!this.closed){for(const id of this.voice.peers.keys())this.voice.remove(id);this.sync()}}
+    },()=>this.sync())
+    this.network=navigator.connection?.type
+    this.networkChange=()=>{
+      const next=navigator.connection?.type
+      if(next&&next!==this.network){this.network=next;this.reconnect()}
+    }
+    this.reconnect=()=>{
+      if(this.closed)return
+      this.session=this.voice.session=crypto.randomUUID()
+      this.voice.cursor=0
+      for(const id of this.voice.peers.keys())this.voice.remove(id)
+      this.sync()
+    }
   }
   start(){
     const m=view(this.item.title||'اتاق '+this.item.room.slice(0,8),()=>this.leave())
     this.status=el('small','در حال اتصال…');this.body=el('div')
     m.append(this.status,this.body,btn('خروج با حفظ عضویت',()=>this.leave(),'wide'))
     window.addEventListener('online',this.reconnect)
+    navigator.connection?.addEventListener('change',this.networkChange)
     this.sync()
   }
   stop(){
     this.closed=true;clearTimeout(this.timer);this.observer?.disconnect()
     this.transfer?.abort();this.voice.stop();window.removeEventListener('online',this.reconnect)
+    navigator.connection?.removeEventListener('change',this.networkChange)
     active=null
   }
   async leave(forget=false){
@@ -92,7 +105,7 @@ class Room{
   async mutate(action,extra){
     await this.call(action,extra)
     if(this.closed)return
-    this.dirty=true;await this.sync()
+    this.voice.changed();this.dirty=true;await this.sync()
   }
   async sync(){
     if(this.closed)return
@@ -110,6 +123,7 @@ class Room{
       if(!this.panel)this.layout()
       if(this.tab==='people'&&(changed||roster))this.people()
       if(this.tab==='polls'&&changed)this.pollList()
+      if(this.tab==='chat'&&roster)this.recipients()
       if(this.tab==='chat'&&changed)await this.history()
       if(this.tab==='files'&&changed)this.fileList()
       try{await this.voice.sync(this.state)}catch{this.audio.textContent='در حال تلاش برای اتصال صدا…'}
@@ -201,21 +215,32 @@ class Room{
       this.pollBox.append(n)
     }
   }
+  recipients(){
+    const prev=this.to.value
+    this.to.replaceChildren(new Option('ارسال به گروه',''))
+    for(const m of this.state.members)if(m.state==='active'&&m.id!==this.state.me)this.to.append(new Option('خصوصی · '+m.label,m.id))
+    if(prev){
+      if(!this.state.members.some(m=>m.id===prev&&m.state==='active'))this.to.append(new Option('خصوصی · عضو پیشین',prev))
+      this.to.value=prev
+    }
+  }
   chat(){
     const filter=field('جست‌وجوی متن'),sender=field('فرستنده'),day=field('تاریخ بر اساس ساعت ایران')
     day.type='date'
     this.query={};this.reply=null;this.before=null
     this.pinned=el('div');this.log=el('div');this.to=el('select');this.to.setAttribute('aria-label','گیرنده')
-    this.to.append(new Option('ارسال به گروه',''))
-    for(const m of this.state.members)if(m.state==='active'&&m.id!==this.state.me)this.to.append(new Option('خصوصی · '+m.label,m.id))
+    this.recipients()
     const entry=el('textarea');entry.placeholder='متن پیام';entry.maxLength=2000
     this.context=el('small')
     this.to.onchange=()=>{this.reply=null;this.context.textContent='';this.history().catch(e=>tell(e.message))}
-    this.panel.append(this.pinned,this.to,this.context,entry,row(btn('ارسال',async()=>{
+    const send=async()=>{
+      const dest=this.to.value
+      if(dest&&!this.state.members.some(m=>m.id===dest&&m.state==='active'))return tell('این عضو دیگر در اتاق نیست.')
       if(!entry.value.trim())return
       await this.mutate('send',{text:entry.value,target:this.to.value||null,id:this.reply})
       entry.value='';this.context.textContent='';this.reply=null
-    },'primary'),btn('پاک کردن پاسخ',()=>{this.reply=null;this.context.textContent=''})))
+    }
+    this.panel.append(this.pinned,this.to,this.context,entry,row(btn('ارسال',send,'primary'),btn('پاک کردن پاسخ',()=>{this.reply=null;this.context.textContent=''})))
     const details=el('details');details.append(el('summary','جست‌وجو در پیام‌ها'),filter,sender,day,btn('جست‌وجو',()=>{
       this.before=null;this.query={text:filter.value,sender:sender.value,...(day.value?{day:day.value}:{})};return this.history()
     }),btn('بازنشانی',()=>{this.query={};this.before=null;filter.value=sender.value=day.value='';return this.history()}))
@@ -230,7 +255,7 @@ class Room{
     this.observer=new IntersectionObserver(entries=>{
       for(const entry of entries)if(entry.isIntersecting&&document.visibilityState==='visible'){
         this.observer.unobserve(entry.target)
-        this.call('read',{id:entry.target.dataset.id}).catch(()=>{})
+        this.call('read',{id:entry.target.dataset.id}).then(()=>this.voice.changed()).catch(()=>{})
       }
     },{threshold:0.1})
     this.log.replaceChildren();this.pinned.replaceChildren()
@@ -328,6 +353,7 @@ class Room{
         for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384))
         if(!await host('saveFile',btoa(raw),file.name))throw Error('ذخیره لغو شد.')
       }
+      if(upload)this.voice.changed()
       this.progress.value=100;this.percent.textContent='۱۰۰٪ · انجام شد';await this.sync()
     }catch(e){this.percent.textContent=e.message;this.retry.hidden=false}
     finally{this.transfer=null}

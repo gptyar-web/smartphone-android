@@ -3,9 +3,19 @@ import {host,tell} from './core.js'
 // One negotiated audio transceiver per approved peer. Do not request the
 // microphone or retain a live input stream until the user explicitly unmutes.
 export class Voice {
-  constructor(call,session,update){
+  constructor(call,session,update,invalidate=()=>{}){
+    this.invalidate=invalidate;this.lastHint=0
     this.call=call;this.session=session;this.update=update;this.peers=new Map()
     this.closed=false;this.track=null;this.until=0;this.active=false;this.cursor=0
+  }
+  // Peer channels transmit one constant only. Recheck access and fetch all
+  // content on the server, including replies, receipts and private messages.
+  changed(){
+    for(const {channel} of this.peers.values()){
+      if(channel?.readyState==='open'&&channel.bufferedAmount<64){
+        try{channel.send('sync')}catch{ /* periodic refresh is the fallback */ }
+      }
+    }
   }
   async microphone(){
     if(this.track){this.mute();return}
@@ -47,6 +57,12 @@ export class Voice {
     const p={pc,audio,remote:other.session,queue:[],born:Date.now(),initiator}
     if(initiator)p.sender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
     this.peers.set(other.id,p)
+    p.channel=pc.createDataChannel('th-sync',{negotiated:true,id:0,ordered:false,maxRetransmits:0})
+    p.channel.onmessage=event=>{
+      if(!this.closed&&event.data==='sync'&&Date.now()-this.lastHint>=1200){
+        this.lastHint=Date.now();this.invalidate()
+      }
+    }
     p.send=data=>this.call('signal',{target:other.id,session:this.session,to:other.session,data})
     pc.onicecandidate=e=>{if(e.candidate)p.send({candidate:e.candidate.toJSON(),key:p.key}).catch(()=>{})}
     pc.ontrack=({track})=>{
