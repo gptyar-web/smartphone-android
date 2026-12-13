@@ -151,6 +151,10 @@ begin
  elsif act='lower' and can_manage and dest is not null then
    update th_groups.members set hand=null where id=dest;
  elsif act='leave' then
+   -- An old request delayed by a network switch must not disconnect the
+   -- same member's newly established media session.
+   if b?'session' and m.session_id is distinct from (b->>'session')::uuid
+   then return '{"ok":true}';end if;
    update th_groups.members set seen=null,session_id=null,hand=null where id=m.id;
    delete from th_groups.signals where sender=m.id or recipient=m.id;
  elsif act='signal' and target.session_id=(b->>'to')::uuid and m.session_id=(b->>'session')::uuid
