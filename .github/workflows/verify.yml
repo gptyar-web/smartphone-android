@@ -92,3 +92,4 @@ jobs:
             sleep 1
           done
           node tests/web-smoke.mjs
+          node tests/web-media.mjs
