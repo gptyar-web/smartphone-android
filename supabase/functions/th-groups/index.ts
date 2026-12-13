@@ -56,6 +56,27 @@ Deno.serve(async req=>{
       const [s]=await db("th_app_settings?id=eq.1&select=maintenance_mode,feature_flags")
       if(!s||s.maintenance_mode||s.feature_flags?.voice_enabled===false)return reply({error:"maintenance"},503)
     }
+    if(act==="signal"){
+      const d=b.data
+      if(!d||typeof d!=="object"||Array.isArray(d)||
+         typeof d.key!=="string"||!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.key)||
+         (Object.hasOwn(d,"sdp")===Object.hasOwn(d,"candidate")))return reply({error:"invalid_signal"},403)
+      if(Object.hasOwn(d,"sdp")){
+        const s=d.sdp
+        if(!s||!["offer","answer"].includes(s.type)||typeof s.sdp!=="string"||
+           s.sdp.length<1||s.sdp.length>18000)return reply({error:"invalid_signal"},403)
+        b.data={key:d.key,sdp:{type:s.type,sdp:s.sdp}}
+      }else{
+        const x=d.candidate
+        if(!x||typeof x.candidate!=="string"||x.candidate.length<1||x.candidate.length>4096||
+           (x.sdpMid!=null&&(typeof x.sdpMid!=="string"||x.sdpMid.length>128))||
+           (x.sdpMLineIndex!=null&&(!Number.isInteger(x.sdpMLineIndex)||x.sdpMLineIndex<0||x.sdpMLineIndex>32))||
+           (x.usernameFragment!=null&&(typeof x.usernameFragment!=="string"||x.usernameFragment.length>256)))
+          return reply({error:"invalid_signal"},403)
+        b.data={key:d.key,candidate:{candidate:x.candidate,sdpMid:x.sdpMid??null,
+          sdpMLineIndex:x.sdpMLineIndex??null,usernameFragment:x.usernameFragment??null}}
+      }
+    }
     if(act==="rotate"){
       if(typeof b.next!=="string"||!tokenPattern.test(b.next))return reply({error:"invalid"},400)
       b.next_hash=await digest(b.next);delete b.next
