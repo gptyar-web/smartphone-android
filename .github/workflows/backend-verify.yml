@@ -7,7 +7,6 @@ on:
       - 'fix/**'
     paths:
       - 'supabase/**'
-      - '.github/workflows/backend-verify.yml'
   workflow_dispatch:
 permissions:
   contents: read
