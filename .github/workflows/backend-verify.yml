@@ -28,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f supabase/config.toml ]; then supabase init; fi
+          sed -i '/^\[auth.mfa.totp\]/,/^\[/s/^\(enroll_enabled\|verify_enabled\) = false/\1 = true/' supabase/config.toml
           supabase start
       - name: Apply proposed SQL only to runner-local database
         env:
@@ -79,6 +80,7 @@ jobs:
           server=$!
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then grep -Eo "database operation failed[[:space:]]+[0-9]{3}[[:space:]]+[A-Z0-9]{5}" /tmp/th-edge.log | tail -30 || true; fi; kill "$server" 2>/dev/null || true; exit "$rc"' EXIT
           python3 supabase/tests/edge_http_checks.py
+          python3 supabase/tests/mfa_http_checks.py
           python3 supabase/tests/native_http.py
           node tests/native.mjs
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
