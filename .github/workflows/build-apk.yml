@@ -2,17 +2,33 @@ name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'assets/**'
+      - 'release/notes.fa.txt'
   workflow_dispatch:
+    inputs:
+      stage:
+        description: 'Register a verified candidate for manual Stable/Beta publication in the panel'
+        type: boolean
+        default: false
+      publish:
+        description: 'Publish stable only after verified release acceptance'
+        type: boolean
+        default: false
+
+concurrency:
+  group: telefon-hooshmand-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   build:
-    name: Build Telefon Hooshmand v2.1.8
+    if: github.ref == 'refs/heads/main'
+    name: Build signed release candidate
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -63,8 +79,8 @@ jobs:
           test -s app/src/main/assets/fonts/Vazirmatn-Regular.ttf
           test -s app/src/main/assets/fonts/Vazirmatn-Bold.ttf
 
-      - name: Build debug APK
-        run: gradle --no-daemon --stacktrace clean assembleDebug
+      - name: Build and verify debug APK
+        run: gradle --no-daemon --stacktrace clean lintDebug testDebugUnitTest assembleDebug
 
       - name: Prepare stable release signing key
         env:
@@ -108,52 +124,97 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$DEBUG_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$DEBUG_APK" | tee /tmp/debug-badging.txt
-          grep -q "package: name='com.telefonhooshmand.app'" /tmp/debug-badging.txt
-          grep -q "versionCode='219' versionName='2.1.8'" /tmp/debug-badging.txt
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$DEBUG_APK"
-          cp "$DEBUG_APK" dist/TelefonHooshmand-v2.1.8-debug.apk
-
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$RELEASE_APK" || { echo "::error::Signed release APK was not produced; verify the Android signing secrets."; exit 1; }
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RELEASE_APK" | tee /tmp/release-badging.txt
-          grep -q "package: name='com.telefonhooshmand.app'" /tmp/release-badging.txt
-          grep -q "versionCode='219' versionName='2.1.8'" /tmp/release-badging.txt
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$RELEASE_APK"
-          cp "$RELEASE_APK" dist/TelefonHooshmand-v2.1.8.apk
+          test -s "$DEBUG_APK" && test -s "$RELEASE_APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$AAPT" dump badging "$DEBUG_APK" > /tmp/debug-badging.txt
+          "$AAPT" dump badging "$RELEASE_APK" > /tmp/release-badging.txt
+          python3 - <<'PY'
+          import json,re,pathlib
+          gradle=pathlib.Path("app/build.gradle").read_text()
+          code=re.search(r"^\s*versionCode\s+(\d+)\s*$",gradle,re.M).group(1)
+          name=re.search(r"^\s*versionName\s+['\"]([^'\"]+)['\"]",gradle,re.M).group(1)
+          if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._+-]{0,39}",name): raise SystemExit("Invalid version")
+          for p in ("/tmp/debug-badging.txt","/tmp/release-badging.txt"):
+              line=pathlib.Path(p).read_text().splitlines()[0]
+              if f"name='com.telefonhooshmand.app' versionCode='{code}' versionName='{name}'" not in line:
+                  raise SystemExit("APK metadata differs from Gradle source")
+          pathlib.Path("dist/metadata.json").write_text(json.dumps({"version_code":int(code),"version_name":name}))
+          PY
+          "$SIGNER" verify --verbose "$DEBUG_APK"
+          "$SIGNER" verify --verbose --print-certs "$RELEASE_APK" | tee dist/release-signature.txt
+          cp "$DEBUG_APK" dist/TelefonHooshmand-debug.apk
+          cp "$RELEASE_APK" dist/TelefonHooshmand-release.apk
+          (cd dist && sha256sum TelefonHooshmand-release.apk > release.sha256)
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TelefonHooshmand-v2.1.8-build
-          path: dist/*.apk
+          name: TelefonHooshmand-release-candidate
+          path: dist/
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish signed APK to Telefon Hooshmand update system
-        if: ${{ hashFiles('dist/TelefonHooshmand-v2.1.8.apk') != '' }}
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.publish == true || inputs.stage == true)
+    needs: build
+    runs-on: ubuntu-latest
+    environment: stable-release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify release acceptance for exact source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPTED_SHA: ${{ vars.TH_RELEASE_ACCEPTED_SHA }}
         run: |
           set -euo pipefail
-          APK="dist/TelefonHooshmand-v2.1.8.apk"
-          test -s "$APK"
-
-          OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=telefon-hooshmand-release-upload"
-          OIDC_TOKEN="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$OIDC_URL" | jq -r '.value')"
-          test -n "$OIDC_TOKEN"
-          test "$OIDC_TOKEN" != "null"
-
-          RELEASE_NOTES_B64="$(printf '%s' 'رفع مشکل انتقال صدای دوطرفه؛ افزودن مسیر واسط TURN برای شبکه‌های محدود؛ بهبود انتخاب بلندگو و تمرکز صوتی اندروید؛ فعال‌سازی صریح صدای دریافتی WebRTC؛ کد دستوری 1395 و اتاق خصوصی دو نفره؛ و نمایش یک‌باره گزارش تغییرات پس از بروزرسانی.' | base64 -w 0)"
+          test "$ACCEPTED_SHA" = "$GITHUB_SHA" || { echo "::error::Device and audio acceptance missing for this commit."; exit 1; }
+          for workflow in verify.yml backend-verify.yml android-emulator.yml windows.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" \
+              | jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha==$sha and .conclusion=="success")' >/dev/null
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: TelefonHooshmand-release-candidate
+          path: dist
+      - name: Verify digest and signing identity
+        env:
+          EXPECTED_CERT: ${{ vars.TH_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check release.sha256)
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/release-signature.txt)"
+          test -n "$actual" && test "${actual,,}" = "${EXPECTED_CERT,,}" || { echo "::error::Original signing certificate not verified."; exit 1; }
+      - name: Stage or publish verified signed APK
+        env:
+          PUBLISH_STABLE: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          APK="dist/TelefonHooshmand-release.apk"
+          VERSION_NAME="$(jq -er '.version_name' dist/metadata.json)"
+          VERSION_CODE="$(jq -er '.version_code' dist/metadata.json)"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
-
+          CERT_SHA256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/release-signature.txt)"
+          MODE=stage
+          if [ "$PUBLISH_STABLE" = "true" ]; then MODE=publish; fi
+          RELEASE_NOTES_B64="$(base64 -w 0 release/notes.fa.txt)"
+          OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=telefon-hooshmand-release-upload"
+          OIDC_TOKEN="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$OIDC_URL" | jq -er '.value')"
           curl --fail-with-body --show-error --silent --retry 2 --retry-all-errors --max-time 180 \
             -X POST "https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-ci-release-upload" \
             -H "Authorization: Bearer $OIDC_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
-            -H "x-th-version-name: 2.1.8" \
-            -H "x-th-version-code: 219" \
+            -H "x-th-version-name: $VERSION_NAME" \
+            -H "x-th-version-code: $VERSION_CODE" \
             -H "x-th-update-policy: optional" \
             -H "x-th-min-supported-version-code: 1" \
             -H "x-th-release-notes-base64: $RELEASE_NOTES_B64" \
+            -H "x-th-apk-cert-sha256: $CERT_SHA256" \
+            -H "x-th-release-mode: $MODE" \
             -H "x-th-apk-sha256: $APK_SHA256" \
             --data-binary @"$APK"
