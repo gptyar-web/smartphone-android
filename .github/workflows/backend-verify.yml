@@ -1,0 +1,110 @@
+name: Verify isolated Supabase database
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'fix/**'
+    paths:
+      - 'supabase/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: backend-verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.122.0
+      - name: Initialize isolated test stack
+        run: |
+          set -euo pipefail
+          if [ ! -f supabase/config.toml ]; then supabase init; fi
+          sed -i '/^\[auth.mfa.totp\]/,/^\[/s/^\(enroll_enabled\|verify_enabled\) = false/\1 = true/' supabase/config.toml
+          supabase start
+      - name: Apply proposed SQL only to runner-local database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 54322
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_storage_audit_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_ci_release_v2.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_support_telemetry_owner_guards.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/local_security_checks.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_verified_release_artifacts.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/verified_release_checks.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_voice_signaling_v2.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_native_quota_v1.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_groups_v1.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/groups.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_windows_v1.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/windows.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Chromium media test
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install chromium
+      - name: Obtain the installer from this exact PR merge
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..20}; do
+            if gh run download --name "windows-installer-$GITHUB_SHA" --dir "$RUNNER_TEMP/win-test"; then break; fi
+            sleep 10
+          done
+          test -f "$RUNNER_TEMP/win-test/SHA256SUMS"
+      - name: Exercise local Edge Functions over HTTP
+        run: |
+          set -euo pipefail
+          set -a
+          source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')
+          set +a
+          test "$API_URL" = "http://127.0.0.1:54321" || { echo "unexpected local API URL"; exit 1; }
+          supabase functions serve --no-verify-jwt > /tmp/th-edge.log 2>&1 &
+          server=$!
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then grep -Eo "database operation failed[[:space:]]+[0-9]{3}[[:space:]]+[A-Z0-9]{5}" /tmp/th-edge.log | tail -30 || true; fi; kill "$server" 2>/dev/null || true; exit "$rc"' EXIT
+          python3 supabase/tests/edge_http_checks.py
+          python3 supabase/tests/mfa_http_checks.py
+          python3 supabase/tests/native_http.py
+          node tests/native.mjs
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            export TH_TEST_ARTIFACT="$RUNNER_TEMP/win-test"
+            SERVICE_ROLE_KEY="$(supabase status -o env 2>/dev/null | sed -n 's/^SERVICE_ROLE_KEY="//p' | tr -d '"')" python3 supabase/tests/panel_upload.py
+            node tests/panel_upload.mjs
+          fi
+          node tests/room-ui.mjs
+      - name: Prepare a versioned migration from the tested native definitions
+        run: |
+          set -euo pipefail
+          supabase migration new --help >/dev/null
+          supabase migration new th_native_v1
+          file=$(find supabase/migrations -name '*_th_native_v1.sql' -type f)
+          test -f "$file"
+          for part in th_native_quota_v1 th_groups_v1 th_windows_v1; do
+            sed -E '/^(begin|commit);$/d' "supabase/pending/$part.sql" >> "$file"
+          done
+          mkdir -p native-migration
+          cp "$file" native-migration/
+          (cd native-migration && sha256sum *.sql > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-native-migration
+          path: native-migration/
+      - name: Stop isolated stack
+        if: always()
+        run: supabase stop --no-backup
