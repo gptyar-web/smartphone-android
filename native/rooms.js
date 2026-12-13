@@ -128,7 +128,7 @@ class Room{
   }
   stop(){
     this.closed=true;clearTimeout(this.timer);this.observer?.disconnect()
-    this.transfer?.abort();this.voice.stop();window.removeEventListener('online',this.reconnect)
+    this.transfer?.abort();this.speedAbort?.abort();this.voice.stop();window.removeEventListener('online',this.reconnect)
     navigator.connection?.removeEventListener('change',this.networkChange)
     active=null
   }
@@ -136,7 +136,7 @@ class Room{
     if(this.closed)return
     this.stop()
     if(forget)saved.rooms=saved.rooms.filter(i=>i.room!==this.item.room)
-    else this.call('leave').catch(()=>{})
+    else this.call('leave',{session:this.session}).catch(()=>{})
     saved.last=null;await persist();lobby()
   }
   can(right){return this.state.owner||this.state.rights?.includes(right)}
@@ -420,25 +420,50 @@ class Room{
     finally{this.transfer=null}
   }
   test(){
-    const output=el('p','','card')
-    this.panel.append(el('p','آزمایش در حدود یک مگابایت اینترنت مصرف می‌کند. اندازه‌گیری تا سرور برنامه است.'),btn('شروع آزمایش',async()=>{
+    const output=el('p','','card'),cancel=btn('لغو آزمایش',()=>this.speedAbort?.abort())
+    cancel.disabled=true
+    const start=btn('شروع آزمایش',async()=>{
+      if(this.speedAbort)return tell('آزمایش در حال انجام است.')
+      const controller=this.speedAbort=new AbortController()
+      cancel.disabled=false
       const measure=async (action,padding)=>{
-        const start=performance.now()
-        const res=await fetch(url+'/functions/v1/'+group,{method:'POST',headers:{apikey,'content-type':'application/json','x-th-action':action==='up'?'speed':'probe'},body:JSON.stringify({action,token:this.item.token,padding}),signal:AbortSignal.timeout(20000)})
-        if(!res.ok)throw Error('آزمایش شبکه ناموفق بود.')
-        const size=(await res.arrayBuffer()).byteLength
-        return {size,ms:performance.now()-start}
+        if(controller.signal.aborted)throw new DOMException('آزمایش لغو شد.','AbortError')
+        const deadline=new AbortController(),timeout=setTimeout(()=>deadline.abort(),20000)
+        const abort=()=>deadline.abort()
+        controller.signal.addEventListener('abort',abort,{once:true})
+        const body=JSON.stringify({action,token:this.item.token,padding})
+        const begin=performance.now()
+        try{
+          const res=await fetch(url+'/functions/v1/'+group,{method:'POST',
+            headers:{apikey,'content-type':'application/json','x-th-action':action==='up'?'speed':'probe'},
+            body,cache:'no-store',redirect:'error',signal:deadline.signal})
+          if(!res.ok)throw Error('آزمایش شبکه ناموفق بود.')
+          const size=(await res.arrayBuffer()).byteLength
+          return {size,ms:Math.max(1,performance.now()-begin)}
+        }finally{
+          clearTimeout(timeout);controller.signal.removeEventListener('abort',abort)
+        }
       }
-      output.textContent='در حال اندازه‌گیری…'
-      const times=[]
-      for(let i=0;i<5;i++)times.push((await measure('ping')).ms)
-      const latency=times.reduce((x,y)=>x+y)/times.length
-      const jitter=times.slice(1).reduce((a,v,i)=>a+Math.abs(v-times[i]),0)/4
-      const down=await measure('down'),up=await measure('up','x'.repeat(262144))
-      const mbps=(n,t)=>n*8/t/1000
-      const dl=mbps(down.size,down.ms),ul=mbps(262144,up.ms),loss=await this.voice.loss()
-      const quality=latency<220&&jitter<40&&dl>.15&&ul>.15&&(loss===null||Number(loss)<3)?'مناسب':'احتمال اختلال'
-      output.textContent='دانلود '+dl.toFixed(2)+' Mbps\nآپلود '+ul.toFixed(2)+' Mbps\nتأخیر '+Math.round(latency)+' ms\nنوسان '+Math.round(jitter)+' ms\nکیفیت تخمینی مکالمه · '+quality+(loss===null?'':'\nاتلاف بسته‌های صوتی '+loss+'٪')
-    },'primary wide'),output)
+      try{
+        output.textContent='در حال اندازه‌گیری…'
+        const times=[]
+        for(let i=0;i<5;i++)times.push((await measure('ping')).ms)
+        const latency=times.reduce((x,y)=>x+y)/times.length
+        const jitter=times.slice(1).reduce((a,v,i)=>a+Math.abs(v-times[i]),0)/4
+        const downloads=[],uploads=[]
+        for(let i=0;i<2;i++)downloads.push(await measure('down'))
+        const padding='x'.repeat(262144)
+        for(let i=0;i<2;i++)uploads.push(await measure('up',padding))
+        const mbps=(n,t)=>n*8/t/1000
+        const dl=mbps(downloads.reduce((n,r)=>n+r.size,0),downloads.reduce((n,r)=>n+r.ms,0))
+        const ul=mbps(2*padding.length,uploads.reduce((n,r)=>n+r.ms,0))
+        const loss=await this.voice.loss()
+        if(controller.signal.aborted)return
+        const quality=latency<220&&jitter<40&&dl>.15&&ul>.15&&(loss===null||Number(loss)<3)?'مناسب':'احتمال اختلال'
+        output.textContent='دانلود '+dl.toFixed(2)+' Mbps\nآپلود '+ul.toFixed(2)+' Mbps\nتأخیر '+Math.round(latency)+' ms\nنوسان '+Math.round(jitter)+' ms\nکیفیت تخمینی مکالمه · '+quality+(loss===null?'\nاتلاف بسته‌ها: نیازمند ارتباط صوتی فعال':'\nاتلاف بسته‌های صوتی '+loss+'٪')
+      }catch(e){output.textContent=controller.signal.aborted?'آزمایش لغو شد.':e.message}
+      finally{if(this.speedAbort===controller)this.speedAbort=null;cancel.disabled=true}
+    },'primary wide')
+    this.panel.append(el('p','آزمایش حدود ۱٫۶ مگابایت به‌علاوه سربار شبکه مصرف می‌کند. اندازه‌گیری تا سرور برنامه است، نه حداکثر سرعت خط اینترنت.'),row(start,cancel),output)
   }
 }
