@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private static final int REQUEST_INSTALL_PERMISSION = 4103;
     private static final int REQUEST_NOTIFICATIONS = 4105;
     private static final int REQUEST_VOICE_MIC = 4106;
+    private static final int REQUEST_PERSONAL_FILE = 4108;
+    private String pendingPersonalCode, pendingPersonalOldCode;
     private static final String ANNOUNCEMENT_CHANNEL = "telefon_hooshmand_announcements";
 
     private final JsonApi api = new JsonApi(SUPABASE_URL,SUPABASE_KEY);
@@ -248,6 +250,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_PERSONAL_FILE) {
+            handlePersonalFileResult(resultCode, data);
+            return;
+        }
         if (requestCode == REQUEST_RESTORE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             restoreBackup(data.getData());
         }
@@ -575,8 +581,6 @@ public class MainActivity extends Activity {
         }
         if (isBuiltInCommand(value)) { executeSystemCommand(value); return; }
         if (!value.matches("[0-9*#]{1,12}")) { toast("کد فرمان نامعتبر است."); return; }
-        if(maintenanceActive||!shortcutFeatureEnabled){toast("کدهای راه دور موقتاً در دسترس نیستند.");return;}
-
         // Remote commands are authoritative only after a fresh server response.
         // Never fall back to hardcoded package shortcuts if an administrator disables one.
         final String code = value;
@@ -586,16 +590,20 @@ public class MainActivity extends Activity {
                 JSONArray rows = requestJsonArray(SHORTCUTS_URL);
                 postUi(() -> {
                     if (!isCurrentCommand(request, original)) return;
-                    shortcuts = rows;
-                    String packageName = findShortcut(code);
-                    if (packageName == null) toast("کد فرمان فعال یا مجاز نیست.");
-                    else launchTarget(packageName, code);
+                    rememberRemoteReservations(rows);
+                    if (isKnownRemoteCode(code)) {
+                        if (personalCommands().has(code)) toast("این کد شخصی با فرمان سامانه تداخل دارد؛ آن را تغییر دهید.");
+                        String packageName = findShortcut(code);
+                        if (maintenanceActive || !shortcutFeatureEnabled || packageName == null) toast("کد سامانه موقتاً غیرفعال یا غیرمجاز است.");
+                        else launchTarget(packageName, code);
+                    } else if (!executePersonalCommand(code)) {
+                        toast("کد فرمان فعال یا مجاز نیست.");
+                    }
                 });
             } catch (Exception e) {
                 postUi(() -> {
                     if (!isCurrentCommand(request, original)) return;
-                    shortcuts = new JSONArray();
-                    toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
+                    if (!executePersonalCommand(code)) toast("برای اجرای کدهای راه دور، اتصال به سامانه لازم است.");
                 });
             }
         });
@@ -603,6 +611,7 @@ public class MainActivity extends Activity {
 
     private boolean isCurrentCommand(long request, String original) {
         return request == commandRequestGeneration && !isFinishing() && !isDestroyed()
+                && (!isLockEnabled() || lockAuthenticated)
                 && "dialer".equals(currentPage) && original.equals(enteredNumber.toString());
     }
 
@@ -671,7 +680,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
     private void showMenuDialog() {
-        String[] options = {"راهنمای کدهای دستوری", "تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی"};
+        String[] options = {"راهنمای کدهای دستوری", "تنظیمات", "اطلاعات سازنده", "مخاطبین", "علاقه‌مندی‌ها", "سوابق شماره‌گیری", "مرکز پشتیبانی", "اعلان‌ها", "بررسی بروزرسانی", "کدهای شخصی برنامه و فایل"};
         new AlertDialog.Builder(this).setTitle("تلفن هوشمند").setItems(options, (d, which) -> {
             switch (which) {
                 case 0: showCommandGuide(); break;
@@ -683,10 +692,247 @@ public class MainActivity extends Activity {
                 case 6: showSupportScreen(); break;
                 case 7: showAnnouncementsScreen(); break;
                 case 8: checkForUpdates(true); break;
+                case 9: showPersonalCommands(); break;
             }
         }).show();
     }
 
+
+
+    private JSONObject personalCommands() {
+        try { return new JSONObject(prefs.getString("personal_commands_v1", "{}")); }
+        catch (Exception e) { return new JSONObject(); }
+    }
+
+    private boolean isKnownRemoteCode(String code) {
+        try {
+            JSONArray a = new JSONArray(prefs.getString("personal_remote_reserved_v1", "[]"));
+            for (int i = 0; i < a.length(); i++) if (code.equals(a.optString(i))) return true;
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void rememberRemoteReservations(JSONArray rows) {
+        shortcuts = rows;
+        JSONArray codes = new JSONArray();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && row.optBoolean("is_active", false)) codes.put(row.optString("code"));
+        }
+        prefs.edit().putString("personal_remote_reserved_v1", codes.toString()).apply();
+    }
+
+    private boolean executePersonalCommand(String code) {
+        JSONObject entry = personalCommands().optJSONObject(code);
+        if (entry == null) return false;
+        if (!PersonalCommandPolicy.mayUseLocal(code, this::isEmergencyNumber, isKnownRemoteCode(code), true)) {
+            toast("این کد با فرمان سامانه یا شماره اضطراری تداخل دارد؛ آن را تغییر دهید.");
+            return true;
+        }
+        if (isLockEnabled() && !lockAuthenticated) return true;
+        try {
+            if ("app".equals(entry.optString("type"))) {
+                String pkg = entry.optString("target");
+                Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (intent == null || getPackageName().equals(pkg)) throw new IllegalStateException();
+                startActivity(intent);
+                addHistory(code, "اجرای برنامه شخصی");
+            } else if ("file".equals(entry.optString("type"))) {
+                Uri uri = Uri.parse(entry.optString("target"));
+                if (!"content".equals(uri.getScheme())) throw new SecurityException();
+                boolean permitted = false;
+                for (android.content.UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+                    if (uri.equals(permission.getUri()) && permission.isReadPermission()) permitted = true;
+                }
+                if (!permitted) throw new SecurityException();
+                try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(uri, "r")) {
+                    if (fd == null) throw new IllegalStateException();
+                }
+                String mime = getContentResolver().getType(uri);
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(uri, mime == null ? "*/*" : mime);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(intent);
+                addHistory(code, "بازکردن فایل شخصی");
+            } else throw new IllegalStateException();
+            enteredNumber.setLength(0);
+            refreshNumber();
+        } catch (Exception e) {
+            toast("برنامه یا فایل مقصد در دسترس نیست؛ مجوز و مقصد را بررسی کنید.");
+        }
+        return true;
+    }
+
+    private void showPersonalCommands() {
+        if (isLockEnabled() && !lockAuthenticated) return;
+        currentPage = "personal_commands";
+        LinearLayout root = verticalRoot();
+        addHeader(root, "کدهای شخصی");
+        LinearLayout list = column(scroll(root));
+        addText(list, "کدهای ثبت‌شده فقط روی همین دستگاه ذخیره می‌شوند. فرمان سامانه و شماره اضطراری همیشه اولویت دارند.", 13, muted(), false);
+        addButton(list, "افزودن کد برنامه", true, () -> promptPersonalCode("app", null));
+        addButton(list, "افزودن کد فایل", false, () -> promptPersonalCode("file", null));
+        JSONObject entries = personalCommands();
+        java.util.ArrayList<String> codes = new java.util.ArrayList<>();
+        Iterator<String> keys = entries.keys();
+        while (keys.hasNext()) codes.add(keys.next());
+        java.util.Collections.sort(codes);
+        for (String code : codes) {
+            JSONObject entry = entries.optJSONObject(code);
+            if (entry == null) continue;
+            String type = entry.optString("type");
+            String label = entry.optString("label", entry.optString("target"));
+            addButton(list, displayDigits(code) + " · " + label + (isKnownRemoteCode(code) ? " (تداخل با سامانه)" : ""), false,
+                () -> new AlertDialog.Builder(this).setTitle(label)
+                    .setItems(new String[]{"ویرایش کد و مقصد", "حذف"}, (d, w) -> {
+                        if (w == 0) promptPersonalCode(type, code);
+                        else new AlertDialog.Builder(this).setTitle("حذف کد؟")
+                            .setPositiveButton("حذف", (dd, ww) -> deletePersonalCommand(code))
+                            .setNegativeButton("انصراف", null).show();
+                    }).show());
+        }
+        setContentView(root);
+        updateLockVisibility();
+    }
+
+    private void deletePersonalCommand(String code) {
+        if (isLockEnabled() && !lockAuthenticated) return;
+        JSONObject entries = personalCommands();
+        JSONObject old = entries.optJSONObject(code);
+        entries.remove(code);
+        if (prefs.edit().putString("personal_commands_v1", entries.toString()).commit()) {
+            releaseUnusedFileGrant(old, entries);
+            showPersonalCommands();
+        } else toast("ذخیره تغییر ناموفق بود.");
+    }
+
+    private void promptPersonalCode(String type, String oldCode) {
+        if (!"app".equals(type) && !"file".equals(type)) return;
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+        if (oldCode != null) input.setText(oldCode);
+        new AlertDialog.Builder(this).setTitle("کد دستوری دلخواه").setView(input)
+            .setPositiveButton("ادامه", (d,w) -> {
+                String code = asciiDigits(input.getText().toString()).trim();
+                if (!PersonalCommandPolicy.valid(code, this::isEmergencyNumber) ||
+                        (personalCommands().has(code) && !code.equals(oldCode))) {
+                    toast("کد نامعتبر، رزروشده یا تکراری است."); return;
+                }
+                // New registrations require a fresh authoritative server response.
+                runIo(() -> {
+                    try {
+                        JSONArray rows = requestJsonArray(SHORTCUTS_URL);
+                        postUi(() -> {
+                            if (!"personal_commands".equals(currentPage) || (isLockEnabled() && !lockAuthenticated)) return;
+                            rememberRemoteReservations(rows);
+                            if (isKnownRemoteCode(code) || (personalCommands().has(code) && !code.equals(oldCode))) {
+                                toast("کد قبلاً رزرو شده است."); return;
+                            }
+                            if ("app".equals(type)) choosePersonalApp(code, oldCode);
+                            else choosePersonalFile(code, oldCode);
+                        });
+                    } catch (Exception e) { postUi(() -> toast("برای ثبت یا ویرایش کد، اتصال به سامانه لازم است.")); }
+                });
+            }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void choosePersonalApp(String code, String oldCode) {
+        PackageManager pm = getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN);
+        launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+        java.util.List<android.content.pm.ResolveInfo> results = pm.queryIntentActivities(launcher, 0);
+        java.util.ArrayList<android.content.pm.ResolveInfo> apps = new java.util.ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (android.content.pm.ResolveInfo ri : results) {
+            if (ri.activityInfo != null && !getPackageName().equals(ri.activityInfo.packageName)
+                    && pm.getLaunchIntentForPackage(ri.activityInfo.packageName) != null
+                    && seen.add(ri.activityInfo.packageName)) apps.add(ri);
+        }
+        apps.sort((a,b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+        android.widget.ArrayAdapter<android.content.pm.ResolveInfo> adapter =
+            new android.widget.ArrayAdapter<android.content.pm.ResolveInfo>(this, android.R.layout.simple_list_item_1, apps) {
+                @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                    android.content.pm.ResolveInfo app = getItem(position);
+                    TextView item = (TextView) super.getView(position, convertView, parent);
+                    item.setText(app.loadLabel(pm));
+                    android.graphics.drawable.Drawable icon = app.loadIcon(pm);
+                    if (icon != null) icon.setBounds(0,0,dp(36),dp(36));
+                    item.setCompoundDrawablesRelative(icon,null,null,null);
+                    item.setCompoundDrawablePadding(dp(12));
+                    return item;
+                }
+            };
+        if (apps.isEmpty()) { toast("برنامه قابل اجرا یافت نشد."); return; }
+        new AlertDialog.Builder(this).setTitle("انتخاب یک برنامه").setAdapter(adapter, (d,w) -> {
+            android.content.pm.ResolveInfo app = apps.get(w);
+            savePersonalCommand(code, oldCode, "app", app.activityInfo.packageName, app.loadLabel(pm).toString());
+        }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void choosePersonalFile(String code, String oldCode) {
+        pendingPersonalCode = code;
+        pendingPersonalOldCode = oldCode;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(intent, REQUEST_PERSONAL_FILE); }
+        catch (Exception e) { pendingPersonalCode = null; pendingPersonalOldCode = null; toast("انتخاب فایل ممکن نیست."); }
+    }
+
+    private void handlePersonalFileResult(int result, Intent data) {
+        String code = pendingPersonalCode, oldCode = pendingPersonalOldCode;
+        pendingPersonalCode = null; pendingPersonalOldCode = null;
+        if (code == null || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (!"content".equals(uri.getScheme())) { toast("فایل معتبر نیست."); return; }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            String label = "فایل انتخاب‌شده";
+            try (Cursor cursor = getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) label = cursor.getString(0);
+            }
+            if (!savePersonalCommand(code, oldCode, "file", uri.toString(), label)) {
+                JSONObject unused = new JSONObject();
+                unused.put("type","file"); unused.put("target",uri.toString());
+                releaseUnusedFileGrant(unused, personalCommands());
+            }
+        } catch (Exception e) { toast("مجوز ماندگار خواندن فایل داده نشد."); }
+    }
+
+    private boolean savePersonalCommand(String code, String oldCode, String type, String target, String label) {
+        JSONObject entries = personalCommands();
+        if (!PersonalCommandPolicy.valid(code, this::isEmergencyNumber) || isKnownRemoteCode(code)
+                || (entries.has(code) && !code.equals(oldCode))) {
+            toast("کد رزروشده یا تکراری است."); return false;
+        }
+        try {
+            JSONObject old = oldCode == null ? null : entries.optJSONObject(oldCode);
+            JSONObject entry = new JSONObject();
+            entry.put("type", type); entry.put("target", target); entry.put("label", label);
+            if (oldCode != null) entries.remove(oldCode);
+            entries.put(code, entry);
+            if (!prefs.edit().putString("personal_commands_v1", entries.toString()).commit()) throw new IllegalStateException();
+            releaseUnusedFileGrant(old, entries);
+            if ("personal_commands".equals(currentPage) && (!isLockEnabled() || lockAuthenticated)) showPersonalCommands();
+            return true;
+        } catch (Exception e) { toast("ذخیره کد ممکن نیست."); return false; }
+    }
+
+    private void releaseUnusedFileGrant(JSONObject old, JSONObject entries) {
+        if (old == null || !"file".equals(old.optString("type"))) return;
+        String target = old.optString("target");
+        Iterator<String> keys = entries.keys();
+        while (keys.hasNext()) {
+            JSONObject entry = entries.optJSONObject(keys.next());
+            if (entry != null && "file".equals(entry.optString("type")) && target.equals(entry.optString("target"))) return;
+        }
+        try { getContentResolver().releasePersistableUriPermission(Uri.parse(target), Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (Exception ignored) {}
+    }
 
     private void addCommandGuideRow(LinearLayout list, String code, String title, String detail) {
         LinearLayout row = new LinearLayout(this);
@@ -1682,7 +1928,7 @@ public class MainActivity extends Activity {
         runIo(()->{
             try{
                 JSONArray rows=requestJsonArray(SHORTCUTS_URL);
-                postUi(() -> { if (!isFinishing() && !isDestroyed()) shortcuts=rows; });
+                postUi(() -> rememberRemoteReservations(rows));
             }catch(Exception ignored){}
         });
     }
