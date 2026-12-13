@@ -3,6 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'app/**'
+      - 'assets/**'
   workflow_dispatch:
     inputs:
       register:
