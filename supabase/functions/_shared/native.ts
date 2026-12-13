@@ -29,17 +29,17 @@ export function parse(bytes:Uint8Array){
 }
 export async function db(path:string,body?:unknown,method=body===undefined?"GET":"POST",prefer="return=representation"){
   if(!base||!key)throw new Error()
-  const r=await fetch(base+"/rest/v1/"+path,{method,headers:{...headers,"content-type":"application/json",prefer},body:body===undefined?undefined:JSON.stringify(body)})
+  const r=await fetch(base+"/rest/v1/"+path,{method,redirect:"error",headers:{...headers,"content-type":"application/json",prefer},body:body===undefined?undefined:JSON.stringify(body)})
   if(!r.ok){const info=await r.json().catch(()=>({}));console.error("database operation failed",r.status,info.code);throw new Error()}
   const text=await r.text()
   return text?JSON.parse(text):null
 }
 export async function object(path:string,data?:Uint8Array){
-  return await fetch(base+"/storage/v1/object/"+path,{method:data?"POST":"GET",headers:{...headers,"content-type":"application/octet-stream"},body:data?new Uint8Array(data):undefined})
+  return await fetch(base+"/storage/v1/object/"+path,{method:data?"POST":"GET",redirect:"error",headers:{...headers,"content-type":"application/octet-stream"},body:data?new Uint8Array(data):undefined})
 }
 export async function remove(bucket:string,paths:string[]){
   if(!paths.length)return
-  const r=await fetch(base+"/storage/v1/object/"+bucket,{method:"DELETE",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({prefixes:paths})})
+  const r=await fetch(base+"/storage/v1/object/"+bucket,{method:"DELETE",redirect:"error",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({prefixes:paths})})
   if(!r.ok)throw new Error()
   await r.body?.cancel()
 }
@@ -50,7 +50,7 @@ export async function quota(req:Request,kind:string,limit:number,seconds=60){
 export async function authorize(req:Request){
   const token=req.headers.get("authorization")||""
   if(!token.startsWith("Bearer "))return null
-  const user=await fetch(base+"/auth/v1/user",{headers:{apikey:key,authorization:token}})
+  const user=await fetch(base+"/auth/v1/user",{redirect:"error",headers:{apikey:key,authorization:token}})
   if(!user.ok)return null
   const {id}=await user.json()
   const decoded=token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")
