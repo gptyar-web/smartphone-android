@@ -46,9 +46,38 @@ export async function api(fn,data,signal){
   if(!r.ok||body.error)throw Object.assign(new Error(body.message||'درخواست انجام نشد. دسترسی یا اتصال را بررسی کنید.'),{reason:body.error})
   return body
 }
-export function date(t=Date.now()){
-  return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Tehran'}).format(new Date(t))
+// Since 2023 Iran has used UTC+03:30 year-round. Some Android WebViews
+// still ship older timezone data, so use the fixed civil offset after that date.
+const tehranStart=Date.UTC(2023,0,1)
+const iranOffset=12600000
+function iranDate(t,options){
+  const instant=new Date(t)
+  if(!Number.isFinite(instant.getTime()))throw Error('تاریخ معتبر نیست.')
+  const modern=instant.getTime()>=tehranStart
+  const adjusted=modern?new Date(instant.getTime()+iranOffset):instant
+  return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{...options,timeZone:modern?'UTC':'Asia/Tehran'}).format(adjusted)
 }
-export function digits(t){return t.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).trim()}
+export function date(t=Date.now()){
+  return iranDate(t,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+}
+export function digits(t){return String(t??'').replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).trim()}
+// Convert a user-entered Solar Hijri civil day to its Gregorian ISO date for
+// the database day filter. Intl remains the calendar source of truth.
+export function persianDay(input){
+  const value=digits(input).replace(/-/g,'/')
+  if(!value)return null
+  const match=/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(value)
+  if(!match)throw Error('تاریخ شمسی را مانند ۱۴۰۵/۰۹/۲۲ وارد کنید.')
+  const y=Number(match[1]),m=Number(match[2]),d=Number(match[3])
+  if(y<1200||y>1600||m<1||m>12||d<1||d>(m<=6?31:30))throw Error('تاریخ شمسی معتبر نیست.')
+  const formatter=new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn',{timeZone:'UTC',year:'numeric',month:'numeric',day:'numeric'})
+  const start=Date.UTC(y+621,2,18)
+  for(let i=0;i<370;i++){
+    const candidate=new Date(start+i*86400000)
+    const parts=Object.fromEntries(formatter.formatToParts(candidate).filter(p=>p.type!=='literal').map(p=>[p.type,Number(p.value)]))
+    if(parts.year===y&&parts.month===m&&parts.day===d)return candidate.toISOString().slice(0,10)
+  }
+  throw Error('این روز در تقویم شمسی وجود ندارد.')
+}
 export const sys={'100':'تنظیمات ویندوز','101':'وای‌فای','102':'بلوتوث','103':'اتصال اینترنت','104':'نمایشگر','105':'صدا','106':'تاریخ و ساعت','108':'موقعیت مکانی','111':'تنظیمات برنامه‌ها','113':'دوربین','114':'ماشین‌حساب','115':'مرورگر','117':'تقویم','118':'دسترسی‌پذیری','119':'زبان','120':'حافظه','122':'پخش صدای آزمایشی','123':'مدیریت فایل‌ها','124':'تصاویر','126':'ایمیل','127':'نقشه','1395':'مکالمه بی‌سیم گروهی'}
 export const validCode=v=>/^[0-9*#]{1,12}$/.test(v)&&/\d/.test(v)&&!/^(86|1395|1(0[0-9]|1[0-9]|2[0-7])|911|999|000|190|197|9999|9112)$/.test(v.replace(/[*#]/g,''))
