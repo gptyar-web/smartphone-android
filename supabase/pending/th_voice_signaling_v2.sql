@@ -22,6 +22,17 @@ grant select,insert,delete on public.th_voice_signals_v2 to service_role;
 revoke all on sequence public.th_voice_signals_v2_id_seq from public,anon,authenticated;
 grant usage,select on sequence public.th_voice_signals_v2_id_seq to service_role;
 
+create table public.th_voice_signal_limits_v2 (
+  room_id uuid not null references public.th_voice_rooms(id) on delete cascade,
+  sender_role text not null check(sender_role in ('host','guest')),
+  window_start timestamptz not null,
+  hits integer not null check(hits>=1),
+  primary key(room_id,sender_role)
+);
+alter table public.th_voice_signal_limits_v2 enable row level security;
+revoke all on public.th_voice_signal_limits_v2 from public,anon,authenticated;
+grant select,insert,update on public.th_voice_signal_limits_v2 to service_role;
+
 -- The Edge Function hashes the bearer capability. SQL revalidates membership
 -- and room state under a row lock, so closure cannot race with a write.
 create function public.th_voice_signal_v2(
@@ -31,6 +42,8 @@ declare
   r public.th_voice_rooms%rowtype;
   who text;
   result jsonb;
+  current_window timestamptz := date_trunc('minute',clock_timestamp());
+  hit_count integer;
 begin
   if p_room is null or p_token_hash is null or p_token_hash !~ '^[a-f0-9]{64}$'
      or p_action is null or p_action not in ('send','sync') or p_after is null or p_after<0 then
@@ -43,6 +56,14 @@ begin
   else return jsonb_build_object('error','invalid_room_credentials'); end if;
   if r.closed_at is not null then return jsonb_build_object('error','room_closed'); end if;
   if r.expires_at<=clock_timestamp() then return jsonb_build_object('error','room_expired'); end if;
+  insert into public.th_voice_signal_limits_v2(room_id,sender_role,window_start,hits)
+    values(p_room,who,current_window,1)
+  on conflict(room_id,sender_role) do update set
+    window_start=excluded.window_start,
+    hits=case when public.th_voice_signal_limits_v2.window_start=excluded.window_start
+       then least(public.th_voice_signal_limits_v2.hits+1,241) else 1 end
+  returning hits into hit_count;
+  if hit_count>240 then return jsonb_build_object('error','signal_rate_limit'); end if;
   if r.guest_token_hash is null then
     if p_action='sync' and who='host' and r.host_signal_v2 then
       return jsonb_build_object('success',true,'mode','waiting','signals','[]'::jsonb);
@@ -71,10 +92,14 @@ begin
       if jsonb_typeof(p_payload->'sdp') is distinct from 'string'
         or char_length(coalesce(p_payload->>'sdp','')) not between 1 and 4096
         or coalesce(p_payload->>'sdpMLineIndex','') !~ '^[0-9]{1,2}$'
-        or (p_payload->>'sdpMLineIndex')::integer>32
         or char_length(coalesce(p_payload->>'sdpMid',''))>128 then
         return jsonb_build_object('error','invalid_signal');
       end if;
+      if (p_payload->>'sdpMLineIndex')::integer>32 then return jsonb_build_object('error','invalid_signal'); end if;
+      p_payload := jsonb_build_object('sdp',p_payload->>'sdp','sdpMid',coalesce(p_payload->>'sdpMid','audio'),
+        'sdpMLineIndex',(p_payload->>'sdpMLineIndex')::integer);
+    elsif p_event in ('offer','answer') then
+      p_payload := jsonb_build_object('type',p_event,'sdp',p_payload->>'sdp');
     end if;
     if p_event in ('peer-ready','hangup') and p_payload<>'{}'::jsonb then
       return jsonb_build_object('error','invalid_signal');
