@@ -5,6 +5,12 @@ on:
     branches:
       - main
       - 'fix/**'
+    paths:
+      - 'app/**'
+      - 'native/**'
+      - 'desktop/**'
+      - 'site/**'
+      - 'tests/**'
   workflow_dispatch:
 permissions:
   contents: read
