@@ -424,6 +424,26 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView version = text("نسخه " + BuildConfig.VERSION_NAME, 10, muted(), false);
         titleBox.addView(version);
+        TextView iranClock = text("", 11, muted(), false);
+        iranClock.setGravity(Gravity.RIGHT);
+        iranClock.setTextDirection(View.TEXT_DIRECTION_RTL);
+        final Runnable refreshIranClock = new Runnable() {
+            @Override public void run() {
+                if (!iranClock.isAttachedToWindow()) return;
+                long now = System.currentTimeMillis();
+                try {
+                    iranClock.setText("ساعت ایران: " + displayDigits(IranClock.format(now)));
+                } catch (IllegalArgumentException ex) {
+                    iranClock.setText("تاریخ دستگاه معتبر نیست");
+                }
+                iranClock.postDelayed(this, 60000L - ((now % 60000L + 60000L) % 60000L));
+            }
+        };
+        iranClock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { refreshIranClock.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { iranClock.removeCallbacks(refreshIranClock); }
+        });
+        titleBox.addView(iranClock);
         header.addView(titleBox);
         root.addView(header);
         View accent = new View(this);
