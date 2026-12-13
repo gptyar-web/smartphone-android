@@ -4,11 +4,13 @@ const now=()=>{$('clock').textContent=date()+' · ایران'}
 now();setInterval(now,1000)
 const clean=s=>({light:s.light===true,auto:s.auto!==false,beta:s.beta===true})
 const save=()=>host('settings',JSON.stringify(settings))
+const saveHistory=()=>host('history',JSON.stringify(history))
+const cleanHistory=rows=>Array.isArray(rows)?rows.filter(r=>r&&/^[0-9*#]{1,12}$/.test(r.code)&&Number.isSafeInteger(r.at)&&r.at>=0&&r.at<=253402300799999).slice(0,100):[]
 function apply(){document.body.classList.toggle('light',settings.light)}
 function show(title,back=dial){generation++;return view(title,back)}
 async function refresh(report=false){
   if(boot.testing||!navigator.onLine)return
-  const data=await api('th-windows',{action:'config',build:1,report,channel:settings.beta?'beta':'stable',installation:identity.installation_id},AbortSignal.timeout(9000))
+  const data=await api('th-windows',{action:'config',build:boot.build,report,channel:settings.beta?'beta':'stable',installation:identity.installation_id},AbortSignal.timeout(9000))
   remote=data;await host('identity',JSON.stringify({...identity,remote}))
   const overlap=commands.filter(c=>data.shortcuts?.[c.code])
   if(overlap.length)tell('فرمان مدیریتی اولویت دارد. کد شخصی را تغییر دهید '+overlap.map(c=>c.code).join('، '))
@@ -28,7 +30,7 @@ async function run(code){
     else if(commands.some(c=>c.code===code))await host('launch','',code)
     else return tell('این کد ثبت نشده است.')
   }
-  history.unshift(code+' · '+date());history=history.slice(0,50);sessionStorage.setItem('recent',JSON.stringify(history))
+  history.unshift({code,at:Date.now()});history=history.slice(0,100);await saveHistory()
 }
 function dial(){
   const m=show('تلفن هوشمند',null),pad=el('div','','pad'),box=el('div','','dialer'),code=field('کد دستوری',12)
@@ -38,8 +40,8 @@ function dial(){
   code.onkeydown=e=>{if(e.key==='Enter')go.click()}
   for(const d of '123456789*0#')pad.append(btn(d,()=>{if(code.value.length<12)code.value+=d}))
   box.append(code,pad,row(btn('پاک کردن',()=>code.value=''),btn('⌫',()=>code.value=code.value.slice(0,-1)),btn('اتاق‌ها · ۱۳۹۵',openRooms)),go)
-  m.append(box,row(btn('فرمان‌ها',guide),btn('تاریخچه',()=>{const p=show('تاریخچه');p.append(el('p',history.join('\n')||'هنوز فرمانی اجرا نشده است.'),
-    btn('پاک کردن',()=>{history=[];sessionStorage.removeItem('recent');dial()}))}),btn('تنظیمات',options),btn('اطلاعیه‌ها',notices),btn('پشتیبانی',support)))
+  m.append(box,row(btn('فرمان‌ها',guide),btn('تاریخچه',()=>{const p=show('تاریخچه');p.append(el('p',history.map(r=>r.code+' · '+date(r.at)).join('\n')||'هنوز فرمانی اجرا نشده است.'),
+    btn('پاک کردن',async()=>{if(confirm('تاریخچه پاک شود؟')){history=[];await saveHistory();dial()}}))}),btn('تنظیمات',options),btn('اطلاعیه‌ها',notices),btn('پشتیبانی',support)))
   if(remote.maintenance)m.prepend(el('p',remote.maintenance,'card'))
 }
 async function guide(){
@@ -57,7 +59,7 @@ async function assign(app,previous=''){
   if(!validCode(v)||commands.some(c=>c.code===v&&v!==previous))return tell('کد نامعتبر، تکراری یا رزرو شده است.')
   await refresh()
   if((!boot.testing&&!navigator.onLine)||!remote.shortcuts||remote.shortcuts[v])return tell('برای بررسی آزاد بودن کد به اینترنت و کد آزاد نیاز دارید.')
-  const select=async key=>{await host(app?'addApp':'addFile',key,v,previous);await guide()}
+  const select=async key=>{await refresh();if(!navigator.onLine||!remote.shortcuts||Object.prototype.hasOwnProperty.call(remote.shortcuts,v))return tell('کد در سامانه رزرو شده یا قابل بررسی نیست.');if(await host(app?'addApp':'addFile',key,v,previous))await guide()}
   if(!app)return select('')
   const m=show('انتخاب برنامه',guide)
   m.append(btn('انتخاب از رایانه',()=>select(''),'wide'))
@@ -75,12 +77,12 @@ function options(){
   const lock=async op=>{if(await host('lock',op)){boot.locked=op!=='disable';options()}else tell('تغییری انجام نشد.')}
   m.append(btn(boot.locked?'تغییر گذرواژه':'قفل با گذرواژه',()=>lock('set'),'wide'))
   if(boot.locked)m.append(btn('غیرفعال کردن قفل',()=>lock('disable'),'wide'))
-  m.append(row(btn('پشتیبان تنظیمات',async()=>{await save();await host('backup')}),btn('بازیابی',async()=>{const s=await host('restore');if(s){settings=clean(JSON.parse(s));await save();apply();options()}})),el('p','تلفن هوشمند ویندوز · 1.0.0 (1)'),btn('بررسی نسخه جدید',()=>updates(true),'wide'))
+  m.append(row(btn('پشتیبان تنظیمات',async()=>{await save();await host('backup')}),btn('بازیابی',async()=>{const s=await host('restore');if(s){settings=clean(JSON.parse(s));await save();apply();options()}})),el('p','تلفن هوشمند ویندوز · '+boot.version+' ('+boot.build+')'),btn('بررسی نسخه جدید',()=>updates(true),'wide'))
 }
 async function updates(manual){
   await refresh(true)
   const r=remote.release
-  if(!r||r.version_code<=1){if(manual)tell(navigator.onLine?'نسخه تازه‌ای یافت نشد.':'اتصال اینترنت را بررسی کنید.');return}
+  if(!r||r.version_code<=boot.build){if(manual)tell(navigator.onLine?'نسخه تازه‌ای یافت نشد.':'اتصال اینترنت را بررسی کنید.');return}
   if(!manual&&r.update_policy!=='forced'&&!confirm('نسخه تازه موجود است. مشاهده شود؟'))return
   const m=show('به‌روزرسانی',r.update_policy==='forced'?null:dial)
   m.append(el('p',r.version_name+'\n'+r.release_notes),el('p','SHA-256 '+r.sha256),btn('دریافت و بررسی فایل',async()=>{
@@ -122,7 +124,7 @@ async function start(){
     await host('identity',JSON.stringify(identity))
   }
   commands=await host('commands')
-  history=JSON.parse(sessionStorage.getItem('recent')||'[]')
+  history=cleanHistory(JSON.parse(boot.history||'[]'))
   if(boot.session&&JSON.parse(boot.session).last&&!boot.testing)await openRooms()
   else dial()
   await host('ready')
@@ -131,7 +133,7 @@ async function start(){
     window.addEventListener('unhandledrejection',()=>{
       if(reported||!navigator.onLine)return
       reported=true
-      api('th-windows',{action:'config',report:true,build:1,error:'startup',installation:identity.installation_id}).catch(()=>{})
+      api('th-windows',{action:'config',report:true,build:boot.build,error:'startup',installation:identity.installation_id}).catch(()=>{})
     })
   }
   if(!boot.testing)(settings.auto&&!JSON.parse(boot.session||"{}").last?updates(false):refresh(true)).catch(()=>tell('حالت آفلاین · فرمان‌های ذخیره‌شده در دسترس‌اند.'))
