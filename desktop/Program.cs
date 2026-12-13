@@ -176,6 +176,7 @@ namespace TelefonHooshmand
             switch(r.op) {
                 case "boot":
                     return new {locked=vault.Enabled,testing=test,session=vault.Read("membership"),identity=vault.Read("identity"),settings=vault.Read("settings")};
+                case "call":return true;
                 case "ready":
                     if(test) BeginInvoke(new Action(Close));
                     return true;

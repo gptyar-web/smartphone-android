@@ -102,7 +102,8 @@ public final class VoiceRoomClient {
     private boolean remoteDescriptionSet;
     private boolean receivedOffer;
     private boolean micEnabled;
-    private boolean callConnected;
+    private volatile boolean callConnected;
+    boolean isConnected(){return !closed && callConnected;}
 
     private final Runnable realtimeHeartbeat = new Runnable() {
         @Override public void run() {
@@ -505,8 +506,10 @@ public final class VoiceRoomClient {
                             main.post(() -> { if(!closed)listener.onCallConnected(); });
                         }
                     } else if (state == PeerConnection.IceConnectionState.FAILED) {
+                        callConnected=false;
                         notifyError("ارتباط صوتی برقرار نشد؛ اینترنت یا دسترسی شبکه به سرور واسط TURN را بررسی کنید.");
                     } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                        callConnected=false;
                         notifyStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
                     }
                 }

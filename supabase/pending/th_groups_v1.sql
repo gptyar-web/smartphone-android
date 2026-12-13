@@ -179,6 +179,8 @@ begin
      select q.*,a.label as sender from th_groups.messages q join th_groups.members a on a.id=q.author
      where q.room=r.id and (q.recipient is null or m.id in(q.author,q.recipient))
        and (obj is null or q.id=obj)
+       and (not (b?'conversation') or (b->>'conversation' is null and q.recipient is null) or
+           (q.recipient is not null and (b->>'conversation')::uuid in (q.author,q.recipient)))
        and (b->>'before' is null or q.created<(b->>'before')::timestamptz)
        and (filter_day is null or (q.created at time zone 'Asia/Tehran')::date=filter_day)
        and (txt is null or strpos(lower(q.body),lower(txt))>0)

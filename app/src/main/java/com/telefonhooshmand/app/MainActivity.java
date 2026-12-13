@@ -122,7 +122,18 @@ public class MainActivity extends Activity {
     private boolean updateDialogShown;
     private boolean installPermissionDialogVisible;
     private boolean infoScreenVisible;
-    private boolean lockPromptShown;
+    private boolean lockPromptShown, appVerified, resumed, callException, foregroundAudio;
+    private AppGate gate;
+    private DeviceVault vault;
+    private GroupView group;
+    private final Handler gateHandler=new Handler(Looper.getMainLooper());
+    private final Runnable monitorCall=new Runnable(){
+        @Override public void run(){
+            callChanged();
+            if(group!=null||voiceRoomClient!=null)gateHandler.postDelayed(this,2000);
+        }
+    };
+
     private boolean lockAuthenticated;
     private boolean installingUpdate;
     private static final long MAX_APK_BYTES = 150L * 1024 * 1024;
@@ -154,6 +165,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("telefon_hooshmand", MODE_PRIVATE);
+        vault=new DeviceVault(this);
+        gate=new AppGate(this,vault);
         boolean hadPreviousInstall = !prefs.getString("install_id", "").isEmpty();
         int lastSeenVersionCode = prefs.getInt("last_seen_version_code", 0);
         try {
@@ -198,31 +211,75 @@ public class MainActivity extends Activity {
         }
     }
 
+    boolean accessGranted(){return !isLockEnabled()||lockAuthenticated;}
+    private boolean hasLiveCall(){
+        return (group!=null&&group.live())||(voiceRoomClient!=null&&voiceRoomClient.isConnected());
+    }
+    void callChanged(){
+        boolean live=hasLiveCall();
+        if(live&&!foregroundAudio&&resumed&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+            try{
+                androidx.core.content.ContextCompat.startForegroundService(this,new Intent(this,CallService.class));
+                foregroundAudio=true;
+            }catch(RuntimeException e){toast("ادامهٔ صدا در پس‌زمینه ممکن نیست.");}
+        }
+        if(!live&&foregroundAudio){stopService(new Intent(this,CallService.class));foregroundAudio=false;}
+        if(!live&&callException){
+            callException=false;
+            lockAuthenticated=false;appVerified=false;
+            updateLockVisibility();
+            if(resumed)requireAccess();
+        }
+    }
+    private void requireAccess(){
+        if(!resumed||accessGranted()||lockPromptShown)return;
+        if(vault.enabled()&&!appVerified){
+            lockPromptShown=true;
+            gate.verify(true,()->{
+                lockPromptShown=false;appVerified=true;
+                if(!prefs.getBoolean("biometric_lock",false)){
+                    lockAuthenticated=true;updateLockVisibility();
+                    if("personal_commands".equals(currentPage))showPersonalCommands();
+                    loadAnnouncements();
+                    if(prefs.getBoolean("auto_updates",true))checkForUpdates(false);
+                }else requireAccess();
+            });
+        }else showDeviceLock();
+    }
     @Override protected void onResume() {
-        super.onResume();
-        if (pendingUpdateFile != null && pendingUpdateFile.exists() && canInstallPackages()) {
+        super.onResume();resumed=true;
+        callChanged();updateLockVisibility();requireAccess();
+        if (accessGranted()&&pendingUpdateFile != null && pendingUpdateFile.exists() && canInstallPackages()) {
             File f = pendingUpdateFile;
             pendingUpdateFile = null;
             installApk(f);
         }
-        updateLockVisibility();
-        if (isLockEnabled() && !lockAuthenticated && !lockPromptShown && !installingUpdate) {
-            showDeviceLock();
-        }
     }
-
     @Override protected void onPause() {
-        commandRequestGeneration++;
-        if(voiceRoomClient!=null&&voiceRoomClient.isMicEnabled())voiceRoomClient.setMicEnabled(false);
-        if (isLockEnabled()) {
-            lockAuthenticated = false;
+        resumed=false;commandRequestGeneration++;
+        gate.cancel();
+        if(vault.enabled()&&!appVerified)lockPromptShown=false;
+        if(isLockEnabled()){
+            callException=lockAuthenticated&&hasLiveCall();
+            if(!callException){lockAuthenticated=false;appVerified=false;}
             updateLockVisibility();
         }
+        if(!hasLiveCall()&&voiceRoomClient!=null&&voiceRoomClient.isMicEnabled())voiceRoomClient.setMicEnabled(false);
         super.onPause();
     }
-
     private boolean isLockEnabled() {
-        return prefs != null && prefs.getBoolean("biometric_lock", false);
+        return prefs!=null&&(prefs.getBoolean("biometric_lock",false)||vault!=null&&vault.enabled());
+    }
+    private void openGroup(){
+        if(!accessGranted())return;
+        currentPage="group";group=new GroupView(this,vault);
+        setContentView(group.web);
+        gateHandler.removeCallbacks(monitorCall);gateHandler.post(monitorCall);
+    }
+    void exitGroup(){
+        GroupView old=group;group=null;
+        showVoiceRoomMenu();if(old!=null)old.destroy();
+        callChanged();
     }
 
     private void updateLockVisibility() {
@@ -234,6 +291,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if(!accessGranted())return;
+        if(group!=null){group.web.evaluateJavascript("document.getElementById('back').click()",null);return;}
         if (currentPage != null && currentPage.startsWith("voice_")) {
             confirmLeaveVoiceRoom();
         } else if ("support_thread".equals(currentPage)) {
@@ -250,6 +309,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if(group!=null)group.result(requestCode,resultCode,data);
         if (requestCode == REQUEST_PERSONAL_FILE) {
             handlePersonalFileResult(resultCode, data);
             return;
@@ -268,7 +328,7 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQUEST_DEVICE_LOCK) {
             lockPromptShown = false;
-            lockAuthenticated = resultCode == RESULT_OK;
+            lockAuthenticated = resultCode == RESULT_OK && (!vault.enabled()||appVerified);
             updateLockVisibility();
             if (!lockAuthenticated) { finish(); return; }
             if ("personal_commands".equals(currentPage)) showPersonalCommands();
@@ -283,6 +343,7 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if(group!=null)group.permission(requestCode,results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED);
         if (requestCode == REQUEST_VOICE_MIC) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
                 if (voiceRoomClient != null && "voice_call".equals(currentPage)) voiceRoomClient.setMicEnabled(true);
@@ -995,7 +1056,7 @@ public class MainActivity extends Activity {
             shown.add(code);
         }
         if (!shown.contains("1395")) {
-            addCommandGuideRow(list, "1395", "مکالمه بی‌سیم دو نفره", "ورود به بخش مکالمه؛ ساخت اتاق یا پیوستن با کد شش‌رقمی");
+            addCommandGuideRow(list, "1395", "مکالمه بی‌سیم", "اتاق دائمی گروهی یا مکالمه دو نفره");
             shown.add("1395");
         }
         String[][] commands = {
@@ -1181,6 +1242,8 @@ public class MainActivity extends Activity {
         addHeader(root, "مکالمه بی‌سیم");
         ScrollView sc = scroll(root);
         LinearLayout c = column(sc);
+        addButton(c,"اتاق‌های دائمی و گروهی",true,this::openGroup);
+        addGap(c,14);
         addText(c, "با یک نفر دیگر اتاق صوتی دو نفره بسازید. هر دو دستگاه به اینترنت نیاز دارند، اما لازم نیست در یک شبکه Wi-Fi باشند. کد 1395 را وارد کنید و دکمه اجرای فرمان را بزنید.", 13, muted(), false);
         addGap(c, 12);
         addButton(c, "ساخت اتاق جدید و دریافت کد", true, this::startVoiceRoomCreate);
@@ -1192,6 +1255,7 @@ public class MainActivity extends Activity {
     }
 
     private void initVoiceRoomClient() {
+        gateHandler.removeCallbacks(monitorCall);gateHandler.post(monitorCall);
         final long generation=++voiceGeneration;
         if (voiceRoomClient != null) voiceRoomClient.leave();
         voiceRoomClient = new VoiceRoomClient(this, new VoiceRoomClient.Listener() {
@@ -1210,7 +1274,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onCallConnected() {
                 if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
-                showVoiceCallScreen("ارتباط صوتی برقرار است.");
+                callChanged();showVoiceCallScreen("ارتباط صوتی برقرار است.");
             }
             @Override public void onStatus(String message) {
                 if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
@@ -1227,7 +1291,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onEnded() {
                 if(generation!=voiceGeneration||isFinishing()||isDestroyed())return;
-                voiceRoomClient = null;
+                voiceRoomClient = null;callChanged();
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 voiceStatusView = null;
                 voiceMicButton = null;
@@ -1383,6 +1447,7 @@ public class MainActivity extends Activity {
             voiceRoomClient.leave();
             voiceRoomClient = null;
         }
+        callChanged();
         voiceStatusView = null;
         voiceMicButton = null;
         voiceMicStatusView = null;
@@ -1393,16 +1458,7 @@ public class MainActivity extends Activity {
     }
 
     private void showWhatsNewDialog(int previousVersionCode) {
-        String message = "مکالمه صوتی بی‌سیم دو نفره با کد دستوری 1395 برای ورود به بخش مکالمه اضافه شد.\n\n"
-                + "• ساخت اتاق خصوصی و دریافت کد شش‌رقمی\n"
-                + "• پیوستن نفر دوم با واردکردن کد اتصال\n"
-                + "• انتقال صدای زنده با WebRTC\n"
-                + "• دکمه قرمز بزرگ برای روشن و خاموش‌کردن میکروفون\n"
-                + "• درخواست مجوز میکروفون فقط هنگام روشن‌کردن آن\n"
-                + "• راهنمای تنظیمات در صورت رد مجوز میکروفون\n"
-                + "• پایان امن مکالمه و بستن اتاق\n"
-                + "• نمایش این گزارش فقط یک‌بار پس از بروزرسانی\n\n"
-                + "برای مکالمه، هر دو دستگاه باید اینترنت فعال داشته باشند؛ شبکه یکسان الزامی نیست.";
+        String message = "ساعت ایران و تاریخ شمسی، فرمان‌های شخصی برنامه و فایل، قفل محلی و اتاق‌های گروهی از بخش ۱۳۹۵ اضافه شده‌اند. تماس دونفره همچنان در دسترس است.";
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("تغییرات نسخه " + BuildConfig.VERSION_NAME)
                 .setMessage(message)
@@ -1414,6 +1470,9 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        gateHandler.removeCallbacksAndMessages(null);gate.close();
+        if(group!=null){group.destroy();group=null;}
+        if(foregroundAudio)stopService(new Intent(this,CallService.class));
         workers.close();
         downloadWorker.shutdown();
         voiceGeneration++;
@@ -1461,6 +1520,9 @@ public class MainActivity extends Activity {
         addSwitch(c, "دانلود بروزرسانی فقط با Wi-Fi", "برای کنترل مصرف اینترنت", "wifi_only", false, v -> {});
         addSwitch(c, "بررسی خودکار بروزرسانی", "بررسی نسخه جدید هنگام اجرای برنامه", "auto_updates", true, v -> {});
         addSwitch(c, "کانال آزمایشی Beta", "دریافت نسخه‌های آزمایشی در صورت انتشار", "beta_channel", false, v -> {});
+        addButton(c,vault.enabled()?"تغییر یا حذف قفل برنامه":"پین، الگو یا گذرواژه برنامه",false,()->gate.configure(()->{
+            appVerified=true;lockAuthenticated=true;updateLockVisibility();showSettingsScreen();
+        }));
         addSwitch(c, "قفل با امنیت دستگاه", "استفاده از اثر انگشت، چهره یا PIN دستگاه", "biometric_lock", false, v -> {
             if (v) {
                 KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
@@ -1474,7 +1536,7 @@ public class MainActivity extends Activity {
                     showDeviceLock();
                 }
             } else {
-                lockAuthenticated = false;
+                lockAuthenticated = true;
                 updateLockVisibility();
             }
         });
