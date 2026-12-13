@@ -57,3 +57,60 @@ assert request("th-voice-room",{"action":"heartbeat",**identity})["success"]
 assert request("th-voice-room",{"action":"leave",**identity})["success"]
 assert request("th-voice-room",{"action":"heartbeat",**identity},410)["error"]=="room_closed"
 print("PASS: actual voice HTTP creation/join, third participant, credential rejection, leave and closed heartbeat (no media)",flush=True)
+
+# v2 native signaling uses the same legacy room API but never a public channel
+# when both participants opt in. All fixture credentials are scoped to this run.
+def signal_identity(room):
+    return {"room_id":room["room_id"],"participant_token":room["participant_token"]}
+def sync(room, after=0, expected=200):
+    return request("th-voice-room",{"action":"signal_sync",**signal_identity(room),"after":after},expected)
+def send(room,event,payload,expected=200):
+    return request("th-voice-room",{"action":"signal_send",**signal_identity(room),"event":event,"payload":payload},expected)
+native_host=request("th-voice-room",{"action":"create","signaling_version":2})
+assert native_host["signaling_mode"]=="waiting" and sync(native_host)["mode"]=="waiting"
+native_guest=request("th-voice-room",{"action":"join","code":native_host["code"],"signaling_version":2})
+assert native_guest["signaling_mode"]=="private"
+assert sync(native_host)["mode"]=="private" and sync(native_guest)["signals"]==[]
+assert send(native_host,"answer",{"type":"answer","sdp":"invalid role"},400)["error"]=="invalid_signal_role"
+assert send(native_guest,"offer",{"type":"offer","sdp":"invalid role"},400)["error"]=="invalid_signal_role"
+assert send(native_host,"ice",{"sdp":"candidate:fixture","sdpMLineIndex":"invalid"},400)["error"]=="invalid_signal"
+assert send(native_host,"ice",{"sdp":"candidate:fixture","sdpMLineIndex":33},400)["error"]=="invalid_signal"
+assert send(native_guest,"peer-ready",{})["success"]
+assert send(native_guest,"peer-ready",{})["success"]  # idempotent retry
+signals=sync(native_host)["signals"]
+assert len(signals)==1 and signals[0]["event"]=="peer-ready"
+assert sync(native_host,signals[0]["id"])["signals"]==[]
+assert sync(native_guest)["signals"]==[]  # no self-echo
+# Large SDP is accepted only on signal_send; old API request size remains limited.
+offer={"type":"offer","sdp":"v=0\r\n"+"x"*12000,"ignored":"not retained"}
+assert send(native_host,"offer",offer)["success"]
+guest_signals=sync(native_guest)["signals"]
+assert len(guest_signals)==1 and guest_signals[0]["payload"]=={"type":"offer","sdp":offer["sdp"]}
+assert send(native_guest,"answer",{"type":"answer","sdp":"v=0\r\nfixture"})["success"]
+assert send(native_host,"ice",{"sdp":"candidate:fixture","sdpMLineIndex":0,"sdpMid":"audio"})["success"]
+host_signals=sync(native_host,signals[0]["id"])["signals"]
+assert len(host_signals)==1 and host_signals[0]["event"]=="answer"
+assert len(sync(native_guest,guest_signals[0]["id"])["signals"])==1
+foreign={**native_host,"participant_token":host["participant_token"]}
+assert sync(foreign,expected=403)["error"]=="invalid_room_credentials"
+assert send(foreign,"hangup",{},403)["error"]=="invalid_room_credentials"
+for path in ["/rest/v1/th_voice_signals_v2?select=id",
+             "/rest/v1/th_voice_signal_limits_v2?select=hits"]:
+    direct=urllib.request.Request(base+path,headers={"apikey":key,"Authorization":"Bearer "+key})
+    try:
+        with urllib.request.urlopen(direct,timeout=10) as response:
+            # Even with an empty result, direct access is not intended.
+            raise AssertionError(("anonymous direct relay access",response.status))
+    except urllib.error.HTTPError as error:
+        assert error.code in (401,403,404), error.code
+assert request("th-voice-room",{"action":"leave",**signal_identity(native_guest)})["success"]
+assert sync(native_host,expected=410)["error"]=="room_closed"
+assert send(native_host,"hangup",{},410)["error"]=="room_closed"
+
+# The old join-only web client sends no version. Its established behavior remains.
+compat_host=request("th-voice-room",{"action":"create","signaling_version":2})
+compat_guest=request("th-voice-room",{"action":"join","code":compat_host["code"]})
+assert compat_guest["signaling_mode"]=="legacy" and sync(compat_host)["mode"]=="legacy"
+assert send(compat_host,"offer",{"type":"offer","sdp":"legacy"},409)["error"]=="signaling_unavailable"
+assert request("th-voice-room",{"action":"leave",**signal_identity(compat_host)})["success"]
+print("PASS: real HTTP private v2 signaling negotiation, member isolation, role checks, bounds, cursor, idempotency, closed room rejection, no direct table access and legacy browser fallback",flush=True)

@@ -27,6 +27,21 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f supabase/config.toml ]; then supabase init; fi
+          # TOTP is disabled by default in the generated local config.
+          # Modify only this ephemeral runner checkout, never hosted settings.
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          config = Path("supabase/config.toml")
+          original = config.read_text()
+          section = "[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n"
+          pattern = r"(?m)^\[auth\.mfa\.totp\][^\n]*\n[^\[]*"
+          if re.search(pattern, original):
+              updated = re.sub(pattern, lambda _: section + "\n", original, count=1)
+          else:
+              updated = original + "\n" + section
+          config.write_text(updated)
+          PY
           supabase start
       - name: Apply proposed SQL only to runner-local database
         env:
@@ -43,17 +58,19 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/tests/local_security_checks.sql
           psql -v ON_ERROR_STOP=1 -f supabase/pending/th_verified_release_artifacts.sql
           psql -v ON_ERROR_STOP=1 -f supabase/tests/verified_release_checks.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_voice_signaling_v2.sql
       - name: Exercise local Edge Functions over HTTP
         run: |
           set -euo pipefail
           set -a
-          source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY)=')
+          source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')
           set +a
           test "$API_URL" = "http://127.0.0.1:54321" || { echo "unexpected local API URL"; exit 1; }
           supabase functions serve --no-verify-jwt > /tmp/th-edge.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           python3 supabase/tests/edge_http_checks.py
+          python3 supabase/tests/mfa_http_checks.py
       - name: Stop isolated stack
         if: always()
         run: supabase stop --no-backup
