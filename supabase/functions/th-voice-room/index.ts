@@ -127,16 +127,17 @@ Deno.serve(async (req: Request) => {
         const {done,value}=await reader.read();
         if(done)break;
         size+=value.byteLength;
-        if(size>8192){await reader.cancel();return json({error:"body_too_large"},413);}
+        if(size>131072){await reader.cancel();return json({error:"body_too_large"},413);}
         raw+=decoder.decode(value,{stream:true});
       }
       raw+=decoder.decode();
     }finally{reader.releaseLock();}
     let body;
-    try{body=JSON.parse(raw);}catch{return json({error:"invalid_body"},400);}
+    try{body=JSON.parse(raw);}catch{return size>8192?json({error:"body_too_large"},413):json({error:"invalid_body"},400);}
     if(!body||typeof body!=="object"||Array.isArray(body))return json({error:"invalid_body"},400);
     const action = String(body?.action ?? "");
-    if (!["create", "join", "ice", "heartbeat", "leave"].includes(action)) {
+    if (size>8192 && action!=="signal_send") return json({error:"body_too_large"},413);
+    if (!["create", "join", "ice", "heartbeat", "leave", "signal_send", "signal_sync"].includes(action)) {
       return json({ error: "invalid_action" }, 400);
     }
 
@@ -167,6 +168,7 @@ Deno.serve(async (req: Request) => {
           code_hash: await sha256(code),
           channel_secret: channelSecret,
           host_token_hash: await sha256(participantToken),
+          host_signal_v2: body.signaling_version === 2,
           expires_at: expiresAt,
         }, "return=representation");
         if (inserted.ok && Array.isArray(inserted.data) && inserted.data.length === 1) {
@@ -178,6 +180,7 @@ Deno.serve(async (req: Request) => {
             room_secret: channelSecret,
             participant_token: participantToken,
             role: "host",
+            signaling_mode: body.signaling_version === 2 ? "waiting" : "legacy",
             expires_at: expiresAt,
           });
         }
@@ -201,13 +204,13 @@ Deno.serve(async (req: Request) => {
       const lookup = await dbRequest(
         "th_voice_rooms?code_hash=eq." + await sha256(code) +
         "&closed_at=is.null&expires_at=gt." + encodeURIComponent(now) +
-        "&select=id,channel_secret,guest_token_hash",
+        "&select=id,channel_secret,guest_token_hash,host_signal_v2",
       );
       if (!lookup.ok) throw new Error("room_lookup_failed");
       if (!Array.isArray(lookup.data) || lookup.data.length !== 1) {
         return json({ error: "room_not_found", message: "کد اتاق پیدا نشد یا مهلت آن تمام شده است." }, 404);
       }
-      const room = lookup.data[0] as { id: string; channel_secret: string; guest_token_hash: string | null };
+      const room = lookup.data[0] as { id: string; channel_secret: string; guest_token_hash: string | null; host_signal_v2: boolean };
       if (room.guest_token_hash) return json({ error: "room_full", message: "این اتاق قبلاً توسط یک نفر دیگر پر شده است." }, 409);
 
       const participantToken = randomHex(32);
@@ -215,7 +218,7 @@ Deno.serve(async (req: Request) => {
       const updated = await dbRequest(
         "th_voice_rooms?id=eq." + room.id + "&guest_token_hash=is.null&closed_at=is.null&expires_at=gt." + encodeURIComponent(now),
         "PATCH",
-        { guest_token_hash: await sha256(participantToken), joined_at: now, expires_at: expiresAt },
+        { guest_token_hash: await sha256(participantToken), joined_at: now, expires_at: expiresAt, guest_signal_v2: body.signaling_version === 2 },
         "return=representation",
       );
       if (!updated.ok || !Array.isArray(updated.data)) throw new Error("room_join_failed");
@@ -228,6 +231,7 @@ Deno.serve(async (req: Request) => {
         room_secret: room.channel_secret,
         participant_token: participantToken,
         role: "guest",
+        signaling_mode: room.host_signal_v2 && body.signaling_version === 2 ? "private" : "legacy",
         expires_at: expiresAt,
       });
     }
@@ -256,6 +260,34 @@ Deno.serve(async (req: Request) => {
     }
     if (room.closed_at) return json({ error: "room_closed" }, 410);
     if (Date.parse(room.expires_at) <= Date.now()) return json({ error: "room_expired" }, 410);
+
+    if (action === "signal_send" || action === "signal_sync") {
+      const after = body.after ?? 0;
+      if (!Number.isSafeInteger(after) || after < 0) return json({error:"invalid_signal"},400);
+      if (action === "signal_send" && (typeof body.event !== "string" ||
+          !["offer","answer","ice","peer-ready","hangup"].includes(body.event) ||
+          !body.payload || typeof body.payload !== "object" || Array.isArray(body.payload))) {
+        return json({error:"invalid_signal"},400);
+      }
+      const result = await dbRequest("rpc/th_voice_signal_v2", "POST", {
+        p_room: roomId, p_token_hash: tokenHash,
+        p_action: action === "signal_send" ? "send" : "sync",
+        p_event: action === "signal_send" ? body.event : null,
+        p_payload: action === "signal_send" ? body.payload : null,
+        p_after: after,
+      });
+      if (!result.ok || !result.data || typeof result.data !== "object" || Array.isArray(result.data))
+        throw new Error("signal_service_unavailable");
+      const data = result.data as {error?:string};
+      if (data.error) {
+        const status = data.error==="invalid_room_credentials" ? 403 :
+          data.error==="room_closed"||data.error==="room_expired" ? 410 :
+          data.error==="room_not_found" ? 404 : data.error==="signal_limit"||data.error==="signal_rate_limit" ? 429 :
+          data.error==="signaling_unavailable" ? 409 : 400;
+        return json({error:data.error},status);
+      }
+      return json(data);
+    }
 
     if (action === "ice") {
       const expiresAt = Math.floor(Date.now() / 1000) + TURN_TTL_SECONDS;
