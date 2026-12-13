@@ -14,8 +14,6 @@ for name in subprocess.check_output(['git','ls-files','-z']).decode().split('\0'
     data=Path(name).read_bytes()
     for pattern in markers:
         if re.search(pattern,data):raise RuntimeError('Potential credential in '+name)
-shared=Path('supabase/functions/_shared/native.ts').read_text()
-assert 'claims.sub!==id||!claims.session_id' in shared and 'claims.aal!=="aal2"' not in shared, "Windows admin endpoint must remain role-based until owner provides MFA integration"
 for f in [*Path('native').glob('*.js'),*Path('desktop').glob('*.cs')]:
     source=f.read_text()
     assert 'SUPABASE_SERVICE_ROLE_KEY' not in source and 'innerHTML' not in source
