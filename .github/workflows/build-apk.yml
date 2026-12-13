@@ -184,7 +184,7 @@ jobs:
           path: dist
       - name: Verify digest and signing identity
         env:
-          EXPECTED_CERT: ${{ vars.TH_RELEASE_CERT_SHA256 }}
+          EXPECTED_CERT: "826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1"
         run: |
           set -euo pipefail
           (cd dist && sha256sum --check release.sha256)
