@@ -1,4 +1,4 @@
--- Proposed controlled publication. Only verified CI artifacts may be published.
+-- Controlled publication. Only verified CI artifacts may be published; administrator MFA integration is deferred.
 -- Apply after the existing pending SQL, then switch the CI and panel together.
 begin;
 create table public.th_verified_release_artifacts (
@@ -15,7 +15,7 @@ revoke all on public.th_verified_release_artifacts from public,anon,authenticate
 grant select on public.th_verified_release_artifacts to authenticated;
 grant select,insert on public.th_verified_release_artifacts to service_role;
 create policy th_verified_artifacts_admin_read on public.th_verified_release_artifacts
-for select to authenticated using ((select public.th_can_publish()) and (select auth.jwt()->>'aal')='aal2');
+for select to authenticated using ((select public.th_can_publish()));
 
 create function public.th_register_verified_release_artifact(
   p_version_name text,p_version_code integer,p_path text,p_hash text,p_cert text,p_commit text
@@ -51,8 +51,7 @@ begin
     select user_id into actor from public.th_admins where role='owner' order by created_at limit 1;
   else
     actor:=auth.uid();
-    if actor is null or coalesce(auth.jwt()->>'aal','')<>'aal2'
-       or not exists(select 1 from public.th_admins where user_id=actor and role in ('owner','publisher'))
+    if actor is null or not exists(select 1 from public.th_admins where user_id=actor and role in ('owner','publisher'))
     then raise exception 'not_authorized'; end if;
   end if;
   if actor is null then raise exception 'owner_required'; end if;
@@ -95,8 +94,7 @@ create function th_private.th_unpublish_verified_release(p_id uuid)
 returns void language plpgsql security definer set search_path='' as $$
 declare actor uuid:=auth.uid();
 begin
-  if actor is null or coalesce(auth.jwt()->>'aal','')<>'aal2'
-    or not exists(select 1 from public.th_admins where user_id=actor and role in ('owner','publisher'))
+  if actor is null or not exists(select 1 from public.th_admins where user_id=actor and role in ('owner','publisher'))
   then raise exception 'not_authorized'; end if;
   update public.th_app_releases set is_published=false where id=p_id and is_published;
   if not found then raise exception 'active_release_not_found'; end if;
@@ -120,21 +118,17 @@ revoke execute on function public.th_publish_release_from_ci(text,integer,text,t
 -- Only the server can write to releases/; clients may manage drafts/ under the existing role checks.
 -- This closes the race between CI hash verification and candidate registration.
 alter policy th_apk_admin_upload on storage.objects
- with check(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_can_publish())
- and (select public.th_mfa_access_ok()) and (select auth.jwt()->>'aal')='aal2');
+ with check(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_can_publish()));
 -- Verified staged APKs are protected even before publication.
 alter policy th_apk_admin_update on storage.objects
- using(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
- and (select auth.jwt()->>'aal')='aal2'
+ using(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner())
  and not exists(select 1 from public.th_app_releases r where r.apk_object_path=storage.objects.name and (r.is_published or r.published_at is not null))
  and not exists(select 1 from public.th_verified_release_artifacts a where a.apk_object_path=storage.objects.name))
- with check(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
- and (select auth.jwt()->>'aal')='aal2'
+ with check(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner())
  and not exists(select 1 from public.th_app_releases r where r.apk_object_path=storage.objects.name and (r.is_published or r.published_at is not null))
  and not exists(select 1 from public.th_verified_release_artifacts a where a.apk_object_path=storage.objects.name));
 alter policy th_apk_admin_delete on storage.objects
- using(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner()) and (select public.th_mfa_access_ok())
- and (select auth.jwt()->>'aal')='aal2'
+ using(bucket_id='telefon-hooshmand-apks' and name like 'drafts/%' and (select public.th_is_owner())
  and not exists(select 1 from public.th_app_releases r where r.apk_object_path=storage.objects.name and (r.is_published or r.published_at is not null))
  and not exists(select 1 from public.th_verified_release_artifacts a where a.apk_object_path=storage.objects.name));
 commit;
