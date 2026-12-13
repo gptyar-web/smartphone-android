@@ -1,4 +1,4 @@
-import {android,$,el,field,row,btn,view,tell,date,host,api,url,apikey} from './core.js'
+import {android,$,el,field,row,btn,view,tell,date,persianDay,host,api,url,apikey} from './core.js'
 import {Voice} from './media.js'
 
 const hex=bytes=>Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('')
@@ -287,8 +287,7 @@ class Room{
     }
   }
   chat(){
-    const filter=field('جست‌وجوی متن'),sender=field('فرستنده'),day=field('تاریخ بر اساس ساعت ایران')
-    day.type='date'
+    const filter=field('جست‌وجوی متن'),sender=field('فرستنده'),day=field('تاریخ شمسی؛ مانند ۱۴۰۵/۰۹/۲۲',10)
     this.query={};this.reply=null;this.before=null
     this.pinned=el('div');this.log=el('div');this.to=el('select');this.to.setAttribute('aria-label','گیرنده')
     this.recipients()
@@ -304,7 +303,7 @@ class Room{
     }
     this.panel.append(this.pinned,this.to,this.context,entry,row(btn('ارسال',send,'primary'),btn('پاک کردن پاسخ',()=>{this.reply=null;this.context.textContent=''})))
     const details=el('details');details.append(el('summary','جست‌وجو در پیام‌ها'),filter,sender,day,btn('جست‌وجو',()=>{
-      this.before=null;this.query={text:filter.value,sender:sender.value,...(day.value?{day:day.value}:{})};return this.history()
+      this.before=null;this.query={text:filter.value,sender:sender.value,...(day.value.trim()?{day:persianDay(day.value)}:{})};return this.history()
     }),btn('بازنشانی',()=>{this.query={};this.before=null;filter.value=sender.value=day.value='';return this.history()}))
     this.panel.append(details,this.log)
     this.history().catch(e=>tell(e.message))
