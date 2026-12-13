@@ -37,13 +37,17 @@ Deno.serve(async req=>{
     const upload=kind==="upload"
     if(!await quota(req,upload?"group_upload":"group",upload?8:500))return reply({error:"rate"},429)
     const raw=await bounded(req,upload?3145728:kind==="speed"?300000:32768)
-    const b=upload?parse(Uint8Array.from(atob(req.headers.get("x-th-metadata")||""),x=>x.charCodeAt(0))):parse(raw)
+    const metadata=req.headers.get("x-th-metadata")||""
+    if(upload&&metadata.length>2048)return reply({error:"invalid_metadata"},400)
+    const b=upload?parse(Uint8Array.from(atob(metadata),x=>x.charCodeAt(0))):parse(raw)
     const act=upload?"upload":b.action
-    if(!["create","inspect","join","sync","leave","rotate","block","accept","reject","hand","role","lower","revoke","close","limit","send","react","edit","delete","pin","unpin","read","history","poll","vote","end","upload","discard","download","ice","signal","ping","down","up"].includes(act)
+    if(!["create","inspect","join","sync","status","leave","rotate","block","accept","reject","hand","role","lower","revoke","close","limit","send","react","edit","delete","pin","unpin","read","history","poll","vote","end","upload","discard","download","ice","signal","ping","down","up"].includes(act)
        ||typeof b.token!=="string"||!tokenPattern.test(b.token)||(!upload&&act==="upload"))return reply({error:"invalid"},400)
-    if(kind==="speed"&&act!=="up")return reply({error:"invalid"},400)
+    if((kind==="speed"&&act!=="up")||(act==="up"&&(kind!=="speed"||typeof b.padding!=="string"||b.padding.length!==262144)))return reply({error:"invalid"},400)
     const secret=await digest(b.token)
-    const code=act==="create"?hex(crypto.getRandomValues(new Uint8Array(8))):b.code
+    // A client-generated, 256-bit bearer permits deterministic invitation
+    // recovery after a lost response without exposing that bearer in the code.
+    const code=act==="create"?(await digest("th-group-invite-v1:"+b.token)).slice(0,16):b.code
     delete b.token;delete b.code;delete b.code_hash;delete b.next_hash
     if(["inspect","create","join"].includes(act)){
       if(!await quota(req,"group_entry",20)||act==="create"&&!await quota(req,"group_create",4,3600))return reply({error:"rate"},429)
@@ -53,7 +57,7 @@ Deno.serve(async req=>{
       if(!s||s.maintenance_mode||s.feature_flags?.voice_enabled===false)return reply({error:"maintenance"},503)
     }
     if(act==="rotate"){
-      if(!tokenPattern.test(b.next)||typeof b.next!=="string")return reply({error:"invalid"},400)
+      if(typeof b.next!=="string"||!tokenPattern.test(b.next))return reply({error:"invalid"},400)
       b.next_hash=await digest(b.next);delete b.next
     }
     if(["up","down","ping"].includes(act)&&!await quota(req,"group_test",25,300))return reply({error:"rate"},429)
