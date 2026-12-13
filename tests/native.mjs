@@ -7,12 +7,15 @@ import path from 'node:path'
 const endpoint=process.env.API_URL
 assert.equal(endpoint,'http://127.0.0.1:54321')
 const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']})
-const clients=[],errors=[]
+const clients=[],errors=[],signalErrors=[]
 const origin='https://telefon.invalid'
 async function call(token,action,data={}){
   const res=await fetch(endpoint+'/functions/v1/th-groups',{method:'POST',headers:{apikey:process.env.ANON_KEY,'Content-Type':'application/json'},body:JSON.stringify({token,action,...data})})
   const obj=await res.json()
-  if(!res.ok)throw Error(action+' '+obj.error)
+  if(!res.ok){
+    if(action==='signal')signalErrors.push({error:obj.error,kind:data.data?.sdp?.type||'candidate',descriptionLength:data.data?.sdp?.sdp?.length||0})
+    throw Error(action+' '+obj.error)
+  }
   if(action==='ice')return {servers:[],relay:false} // host candidates only
   return obj
 }
@@ -52,8 +55,10 @@ async function client(i){
   assert.equal(await page.getByPlaceholder('نام خانوادگی').count(),0)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   const day=await page.evaluate(async()=>{
-    const {date,validCode}=await import('./core.js')
+    const {date,validCode,persianDay}=await import('./core.js')
     if(validCode('*112')||validCode('1395')||validCode('911')||!validCode('5050'))throw Error('policy')
+    if(persianDay('۱۴۰۵/۰۹/۲۲')!=='2026-12-13'||persianDay('1403/12/30')!=='2025-03-20')throw Error('Persian day search')
+    let invalid=false;try{persianDay('1404/12/30')}catch{invalid=true};if(!invalid)throw Error('invalid leap day accepted')
     return [date('2025-03-20T20:29:00Z'),date('2025-03-20T20:30:00Z')]
   })
   assert.ok(day[0].includes('۱۴۰۳/۱۲/۳۰')&&day[1].includes('۱۴۰۴/۰۱/۰۱'),JSON.stringify(day))
@@ -96,6 +101,7 @@ try{
     if(stats.every(tracks=>tracks.length===2&&tracks.every(([state,n])=>state==='connected'&&n>8)))break
   }
   console.log('RTP peers and received packet counts',JSON.stringify(stats))
+  console.log('Sanitized signaling rejection diagnostics',JSON.stringify(signalErrors.slice(0,20)))
   assert.ok(stats.every(tracks=>tracks.length===2&&tracks.every(([state,n])=>state==='connected'&&n>8)))
   await all(()=>voice.stop())
   assert.deepEqual(await all(()=>!!voice.track||voice.active),[false,false,false])
