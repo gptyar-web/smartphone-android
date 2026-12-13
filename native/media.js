@@ -36,7 +36,9 @@ export class Voice {
     for(const p of this.peers.values()){
       if(p.pc.connectionState==='connected'){
         n++
-        if(this.track?.readyState==='live'||p.audio.srcObject?.getAudioTracks().some(t=>t.readyState==='live'&&!t.muted))live=true
+        // Established media remains a call while both microphones are muted.
+        // Merely being a room member or having a connecting peer does not qualify.
+        live=true
       }
     }
     this.active=live&&!this.closed
@@ -71,6 +73,7 @@ export class Voice {
       audio.play().catch(()=>tell('برای پخش صدا روی دکمهٔ پخش بزنید.'))
     }
     pc.onconnectionstatechange=()=>{
+      if(this.closed)return
       if(['disconnected','failed'].includes(pc.connectionState))p.stale=Date.now()
       else p.stale=null
       this.status()
