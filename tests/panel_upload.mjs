@@ -64,13 +64,13 @@ try{
   const next=p.waitForResponse(r=>r.url()===origin+fn&&r.request().postDataJSON().action==='publish')
   await p.locator('#winBuilds button').filter({hasText:'انتشار'}).first().evaluate(b=>b.click())
   assert.equal((await next).status(),200)
-  const release=await latest();assert.equal(release.bytes,bytes.length)
+  const release=await latest();assert.equal(release.bytes,bytes.length);assert.equal(release.version_name,"2.1.9");assert.equal(release.version_code,220)
   const file=p.waitForEvent('download',{timeout:20000})
   await p.goto(origin+'/download/?platform=windows&direct=1')
   const downloaded=await file
   assert.ok(bytes.equals(await readFile(await downloaded.path())))
   const result=await fetch(base+fn,{method:'POST',headers:{apikey:process.env.ANON_KEY,authorization:'Bearer '+jwt,'content-type':'application/json'},
-    body:JSON.stringify({action:'unpublish',sha256:release.sha256,version_code:1})})
+    body:JSON.stringify({action:'unpublish',sha256:release.sha256,version_code:release.version_code})})
   assert.equal(result.status,200);assert.equal(await latest(),null)
   assert.deepEqual(errors,[])
   console.log('PASS: rejected altered installer, uploaded actual EXE through panel, hid draft, published and downloaded identical bytes, unpublished locally')
