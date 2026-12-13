@@ -98,6 +98,7 @@ class Room{
   constructor(item){
     this.item=item;this.session=crypto.randomUUID();this.state={};this.tab='people';this.closed=false
     this.call=(action,data)=>request(action,this.item.token,data)
+    this.rotating=false
     this.voice=new Voice(this.call,this.session,(count,mic,relay)=>{
       if(this.closed||!this.mic)return
       this.mic.textContent=mic?'قطع میکروفون':'روشن کردن میکروفون'
@@ -146,13 +147,13 @@ class Room{
     this.voice.changed();this.dirty=true;await this.sync()
   }
   async sync(){
-    if(this.closed)return
+    if(this.closed||this.rotating)return
     if(this.busy){this.again=true;return}
     clearTimeout(this.timer);this.busy=true
     try{
       const session=this.session
       const data=await this.call('sync',{session,cursor:this.voice.cursor,revision:this.state.revision})
-      if(this.closed)return
+      if(this.closed||this.rotating)return
       if(session!==this.session){this.again=true;return}
       this.lastOK=Date.now()
       if(data.state==='pending'){this.status.textContent=messages.pending;return}
@@ -168,7 +169,7 @@ class Room{
       if(this.tab==='files'&&changed)this.fileList()
       try{await this.voice.sync(this.state)}catch{this.audio.textContent='در حال تلاش برای اتصال صدا…'}
     }catch(e){
-      if(this.closed)return
+      if(this.closed||this.rotating)return
       if(e.reason==='revoked'){await this.leave(true);tell(messages.revoked);return}
       this.status.textContent='اتصال قطع است. تلاش مجدد خودکار…'
       if(!this.lastOK||Date.now()-this.lastOK>25000){
@@ -177,7 +178,7 @@ class Room{
       }
     }finally{
       this.busy=false
-      if(!this.closed)this.timer=setTimeout(()=>this.sync(),this.again?10:this.state.me?3200:6500)
+      if(!this.closed&&!this.rotating)this.timer=setTimeout(()=>this.sync(),this.again||this.state.signals?.length===32?10:this.state.me?3200:6500)
       this.again=false
     }
   }
@@ -206,9 +207,24 @@ class Room{
     if(s.owner)p.append(el('p','کد دعوت · '+this.item.code,'card'))
     p.append(btn('نوسازی امن اعتبارنامه عضویت',async()=>{
       if(!confirm('اعتبارنامهٔ محلی این عضویت نوسازی شود؟'))return
-      this.item.next=rand();await persist()
-      await recoverRotation(this.item)
-      this.reconnect()
+      if(this.rotating||this.transfer)return tell('ابتدا عملیات فعلی را پایان دهید.')
+      this.rotating=true;clearTimeout(this.timer)
+      this.voice.mute()
+      try{
+        while(this.busy&&!this.closed)await new Promise(resolve=>setTimeout(resolve,100))
+        if(this.closed)return
+        this.item.next=this.item.next||rand();await persist()
+        await recoverRotation(this.item)
+      }finally{
+        this.rotating=false
+        if(!this.closed){
+          if(this.item.next){
+            // Preserve both credentials on disk. A lost rotation response must
+            // not erase this membership as a revocation.
+            this.stop();lobby();tell('نوسازی کامل نشد. برای بازیابی دوباره وارد اتاق شوید.')
+          }else this.reconnect()
+        }
+      }
     },'small'))
     if(this.can('admit'))p.append(btn(s.blocked?'باز کردن عضویت':'بستن ورود اعضای جدید',()=>this.mutate('block',{value:!s.blocked})))
     for(const member of s.members){
@@ -422,7 +438,7 @@ class Room{
       const down=await measure('down'),up=await measure('up','x'.repeat(262144))
       const mbps=(n,t)=>n*8/t/1000
       const dl=mbps(down.size,down.ms),ul=mbps(262144,up.ms),loss=await this.voice.loss()
-      const quality=latency<220&&jitter<40&&dl>.15&&ul>.15&&Number(loss)<3?'مناسب':'احتمال اختلال'
+      const quality=latency<220&&jitter<40&&dl>.15&&ul>.15&&(loss===null||Number(loss)<3)?'مناسب':'احتمال اختلال'
       output.textContent='دانلود '+dl.toFixed(2)+' Mbps\nآپلود '+ul.toFixed(2)+' Mbps\nتأخیر '+Math.round(latency)+' ms\nنوسان '+Math.round(jitter)+' ms\nکیفیت تخمینی مکالمه · '+quality+(loss===null?'':'\nاتلاف بسته‌های صوتی '+loss+'٪')
     },'primary wide'),output)
   }
