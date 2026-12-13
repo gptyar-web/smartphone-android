@@ -11,7 +11,7 @@ final class RoomApiException extends Exception {
     boolean isTerminalRoomError() {
         String code = getMessage();
         return (status == 410 && ("room_closed".equals(code) || "room_expired".equals(code)))
-            || (status == 404 && "room_not_found".equals(code))
+            // Legacy servers can return room_not_found during a database outage.
             || (status == 403 && "invalid_room_credentials".equals(code));
     }
 }
