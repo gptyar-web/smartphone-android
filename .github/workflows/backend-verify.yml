@@ -45,6 +45,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/tests/local_security_checks.sql
           psql -v ON_ERROR_STOP=1 -f supabase/pending/th_verified_release_artifacts.sql
           psql -v ON_ERROR_STOP=1 -f supabase/tests/verified_release_checks.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/pending/th_voice_signaling_v2.sql
           psql -v ON_ERROR_STOP=1 -f supabase/pending/th_native_quota_v1.sql
           psql -v ON_ERROR_STOP=1 -f supabase/pending/th_groups_v1.sql
           psql -v ON_ERROR_STOP=1 -f supabase/tests/groups.sql
@@ -72,13 +73,14 @@ jobs:
         run: |
           set -euo pipefail
           set -a
-          source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY)=')
+          source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')
           set +a
           test "$API_URL" = "http://127.0.0.1:54321" || { echo "unexpected local API URL"; exit 1; }
           supabase functions serve --no-verify-jwt > /tmp/th-edge.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           python3 supabase/tests/edge_http_checks.py
+          python3 supabase/tests/mfa_http_checks.py
           python3 supabase/tests/native_http.py
           node tests/native.mjs
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
