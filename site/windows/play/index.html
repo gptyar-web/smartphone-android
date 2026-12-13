@@ -406,7 +406,7 @@
         } else if (status === "disconnected") {
           setCallStatus("ارتباط ناپایدار است؛ در حال تلاش برای اتصال مجدد...");
         } else if (status === "failed") {
-          setCallStatus("ارتباط صوتی برقرار نشد؛ در حال تلاش با مسیر واسط TURN هستیم.");
+          setCallStatus("ارتباط صوتی برقرار نشد؛ اتصال اینترنت را بررسی کنید و دوباره وارد اتاق شوید.");
         }
       };
       peer.onconnectionstatechange = () => {
@@ -420,7 +420,7 @@
     }
 
     async function handleOffer(payload) {
-      if (state.offerReceived || !payload || !payload.sdp || !payload.type) return;
+      if (state.offerReceived || !payload || typeof payload.sdp!=="string" || payload.sdp.length<1 || payload.sdp.length>65536 || payload.type!=="offer") return;
       state.offerReceived = true;
       clearInterval(state.readyTimer);
       state.readyTimer = null;
@@ -442,9 +442,9 @@
     }
 
     async function handleIce(payload) {
-      if (!payload || !payload.sdp) return;
+      if (!payload || typeof payload.sdp!=="string" || payload.sdp.length<1 || payload.sdp.length>4096 || !Number.isInteger(payload.sdpMLineIndex) || payload.sdpMLineIndex<0 || payload.sdpMLineIndex>32) return;
       if (!state.peer || !state.remoteDescriptionSet) {
-        state.pendingIce.push(payload);
+        if(state.pendingIce.length<256)state.pendingIce.push(payload);
         return;
       }
       await state.peer.addIceCandidate(new RTCIceCandidate({
