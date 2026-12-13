@@ -66,7 +66,12 @@ export class Voice {
       }
     }
     p.send=data=>this.call('signal',{target:other.id,session:this.session,to:other.session,data})
-    pc.onicecandidate=e=>{if(e.candidate)p.send({candidate:e.candidate.toJSON(),key:p.key}).catch(()=>{})}
+    pc.onicecandidate=e=>{
+      const x=e.candidate
+      if(!x||!x.candidate||!p.key||this.closed)return
+      p.send({candidate:{candidate:x.candidate,sdpMid:x.sdpMid,
+        sdpMLineIndex:x.sdpMLineIndex,usernameFragment:x.usernameFragment??null},key:p.key}).catch(()=>{})
+    }
     pc.ontrack=({track})=>{
       audio.srcObject=new MediaStream([track])
       track.onunmute=track.onmute=track.onended=()=>this.status()
