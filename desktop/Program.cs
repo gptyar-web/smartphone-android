@@ -170,7 +170,7 @@ namespace TelefonHooshmand
             return items;
         }
 
-        object Handle(Request r)
+        object DispatchRequest(Request r)
         {
             string value=r.value??"";
             switch(r.op) {
@@ -241,7 +241,7 @@ namespace TelefonHooshmand
             object result;
             try {
                 req=json.Deserialize<Request>(args.WebMessageAsJson);
-                result=new {id=req.id,value=Handle(req)};
+                result=new {id=req.id,value=DispatchRequest(req)};
             }catch {result=new {id=req?.id,error="عملیات انجام نشد. دسترسی و وجود فایل یا برنامه را بررسی کنید."};}
             if(!IsDisposed && web.CoreWebView2.Source==Start)web.CoreWebView2.PostWebMessageAsJson(json.Serialize(result));
         }
