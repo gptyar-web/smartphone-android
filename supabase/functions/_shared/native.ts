@@ -55,7 +55,7 @@ export async function authorize(req:Request){
   const {id}=await user.json()
   const decoded=token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")
   const claims=JSON.parse(atob(decoded))
-  if(claims.sub!==id||!claims.session_id)return null
+  if(claims.aal!=="aal2"||claims.sub!==id||!claims.session_id)return null
   const [admin]=await db("th_admins?select=role&user_id=eq."+encodeURIComponent(id))
   if(!admin||!["owner","publisher"].includes(admin.role))return null
   return {id,owner:admin.role==="owner",session:claims.session_id}
