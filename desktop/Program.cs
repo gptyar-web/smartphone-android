@@ -71,6 +71,12 @@ namespace TelefonHooshmand
             ["124"]=Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),["126"]="mailto:",["127"]="bingmaps:"
         };
         bool test;
+        static readonly string AppVersion=Application.ProductVersion.Split('+')[0];
+        static readonly int AppBuild=Math.Max(1,FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FilePrivatePart);
+        internal sealed class HistoryRow {
+            public string code {get;set;}
+            public long at {get;set;}
+        }
         public Desktop(string dir,Vault vault,bool test)
         {
             this.vault=vault;
@@ -138,6 +144,17 @@ namespace TelefonHooshmand
             return saved=="" ? new Dictionary<string,Target>() : json.Deserialize<Dictionary<string,Target>>(saved);
         }
         static void StartFile(string path)=>Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
+        static void SaveAtomic(string path,byte[] data)
+        {
+            string temp=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)),Guid.NewGuid().ToString("N")+".download");
+            try {
+                using(var fs=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    fs.Write(data,0,data.Length);fs.Flush(true);
+                }
+                if(File.Exists(path))File.Replace(temp,path,null);
+                else File.Move(temp,path);
+            } finally { if(File.Exists(temp))File.Delete(temp); }
+        }
         static string IconData(string path)
         {
             using(var icon=System.Drawing.Icon.ExtractAssociatedIcon(path))
@@ -177,7 +194,15 @@ namespace TelefonHooshmand
             string value=r.value??"";
             switch(r.op) {
                 case "boot":
-                    return new {locked=vault.Enabled,testing=test,session=vault.Read("membership"),identity=vault.Read("identity"),settings=vault.Read("settings")};
+                    return new {locked=vault.Enabled,testing=test,session=vault.Read("membership"),identity=vault.Read("identity"),
+                        settings=vault.Read("settings"),history=vault.Read("history"),version=AppVersion,build=AppBuild};
+                case "history":
+                    if(value.Length>16384)throw new ArgumentException();
+                    var history=json.Deserialize<HistoryRow[]>(value);
+                    if(history==null||history.Length>100||history.Any(x=>x==null||
+                        !Regex.IsMatch(x.code??"",@"\A[0-9*#]{1,12}\z")||
+                        x.at<0||x.at>253402300799999L))throw new ArgumentException();
+                    vault.Save("history",json.Serialize(history));return true;
                 case "call":return true;
                 case "ready":
                     if(test) BeginInvoke(new Action(Close));
@@ -205,7 +230,9 @@ namespace TelefonHooshmand
                     if(!Regex.IsMatch(r.code??"",@"\A[\p{L}\d _.-]{1,120}\z") || !FileOK(r.code))throw new ArgumentException();
                     using(var s=new SaveFileDialog{FileName=r.code,Filter="File|*"+Path.GetExtension(r.code)}){
                         if(s.ShowDialog()!=DialogResult.OK || !FileOK(s.FileName))return false;
-                        File.WriteAllBytes(s.FileName,Convert.FromBase64String(value));return true;
+                        var bytes=Convert.FromBase64String(value);
+                        if(bytes.Length<1||bytes.Length>3145728)throw new InvalidDataException();
+                        SaveAtomic(s.FileName,bytes);return true;
                     }
             }
             var entries=Commands();
@@ -261,7 +288,7 @@ namespace TelefonHooshmand
                     }
                     using(var dialog=new SaveFileDialog{FileName="TelefonHooshmand-x64.exe",Filter="Installer|*.exe"}){
                         if(dialog.ShowDialog(this)!=DialogResult.OK||!dialog.FileName.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))return false;
-                        File.WriteAllBytes(dialog.FileName,data);return true;
+                        SaveAtomic(dialog.FileName,data);return true;
                     }
                 }
             }
