@@ -248,6 +248,55 @@ public final class VoiceRoomClient {
         return new String(com.telefonhooshmand.app.network.JsonApi.readBounded(input, 262144), "UTF-8");
     }
 
+    private void fetchIceServers() {
+        List<PeerConnection.IceServer> resolved = new ArrayList<>();
+        try {
+            JSONObject request = new JSONObject();
+            request.put("action", "ice");
+            request.put("room_id", roomId);
+            request.put("participant_token", participantToken);
+            JSONObject response = postFunction(request);
+            JSONArray servers = response.optJSONArray("ice_servers");
+            if (servers != null) {
+                for (int i = 0; i < servers.length(); i++) {
+                    JSONObject server = servers.optJSONObject(i);
+                    if (server == null) continue;
+                    String username = server.optString("username", "");
+                    String credential = server.optString("credential", "");
+                    JSONArray urls = server.optJSONArray("urls");
+                    if (urls != null) {
+                        for (int j = 0; j < urls.length(); j++) {
+                            String url = urls.optString(j, "");
+                            if (url.isEmpty()) continue;
+                            PeerConnection.IceServer.Builder builder = PeerConnection.IceServer.builder(url);
+                            if (!username.isEmpty()) builder.setUsername(username);
+                            if (!credential.isEmpty()) builder.setPassword(credential);
+                            resolved.add(builder.createIceServer());
+                        }
+                    } else {
+                        String url = server.optString("urls", "");
+                        if (!url.isEmpty()) {
+                            PeerConnection.IceServer.Builder builder = PeerConnection.IceServer.builder(url);
+                            if (!username.isEmpty()) builder.setUsername(username);
+                            if (!credential.isEmpty()) builder.setPassword(credential);
+                            resolved.add(builder.createIceServer());
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        configuredIceServers.clear();
+        if (resolved.isEmpty()) {
+            configuredIceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            configuredIceServers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer());
+            notifyStatus("در حال آماده‌سازی مسیر مستقیم صدا...");
+        } else {
+            configuredIceServers.addAll(resolved);
+            notifyStatus("مسیرهای ارتباط صوتی آماده شدند؛ در حال اتصال...");
+        }
+    }
+
     private void connectRealtime() {
         if(closed)return;
         String url = REALTIME_URL + "?apikey=" + Uri.encode(SUPABASE_KEY) + "&vsn=1.0.0";
