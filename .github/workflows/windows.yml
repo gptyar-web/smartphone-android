@@ -94,12 +94,12 @@ jobs:
               jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha==$sha and .conclusion=="success")' >/dev/null
           done
           sha256sum --check SHA256SUMS
-          file=TelefonHooshmand-1.0.0-x64.exe
+          file=TelefonHooshmand-2.1.9-x64.exe
           sha=$(sha256sum "$file" | cut -d' ' -f1)
           sig=$(awk '{print $2}' signature.txt | tr -d '\r')
           [[ "$sig" = Valid || "$sig" = NotSigned ]]
           meta=$(jq -nc --arg sha "$sha" --arg sig "$sig" --arg pub "$PUBLISH" \
-            '{sha256:$sha,signature:$sig,version_code:1,version_name:"1.0.0",os:"Windows 10 2004+ / 11",arch:"x64",release_notes:"نسخه مستقل ویندوز، نیازمند WebView2 و ‎.NET Framework 4.8",publish:($pub=="true")}' | base64 -w0)
+            '{sha256:$sha,signature:$sig,version_code:220,version_name:"2.1.9",os:"Windows 10 2004+ / 11",arch:"x64",release_notes:"نسخه مستقل ویندوز، نیازمند WebView2 و ‎.NET Framework 4.8",publish:($pub=="true")}' | base64 -w0)
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=th-windows-register" | jq -er .value)
           curl -fsS https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-windows \
             -H "Authorization: Bearer $token" -H "x-th-action: register" -H "x-th-metadata: $meta" \
