@@ -10,18 +10,49 @@ async function request(action,token,body={}){
   try{return await api(group,{...body,action,token},AbortSignal.timeout(18000))}
   catch(e){if(messages[e.reason])e.message=messages[e.reason];throw e}
 }
-function persist(){return host('membership',JSON.stringify(saved))}
+async function persist(){
+  if(!await host('membership',JSON.stringify(saved)))throw Error('ذخیرهٔ امن عضویت انجام نشد.')
+}
+async function recoverEntry(){
+  const p=saved.pending
+  if(!p)return null
+  const info=await request(p.action,p.token,p.body)
+  const item={room:info.room,token:p.token,code:info.code,title:p.title}
+  if(!saved.rooms.some(x=>x.room===item.room))saved.rooms.push(item)
+  saved.last=item.room;delete saved.pending
+  await persist()
+  return saved.rooms.find(x=>x.room===item.room)
+}
+async function recoverRotation(item){
+  if(!item.next)return
+  try{
+    await request('status',item.next)
+    item.token=item.next;delete item.next;await persist();return
+  }catch(e){if(e.reason!=='revoked')throw e}
+  await request('rotate',item.token,{next:item.next})
+  item.token=item.next;delete item.next;await persist()
+}
 export async function rooms(back){
   exit=back
   const boot=await host('boot')
   saved=JSON.parse(boot.session||'{"rooms":[]}')
-  if(saved.last&&saved.rooms.some(r=>r.room===saved.last))enter(saved.rooms.find(r=>r.room===saved.last))
+  if(!Array.isArray(saved.rooms))throw Error('اطلاعات عضویت معتبر نیست.')
+  if(saved.pending){
+    try{const item=await recoverEntry();if(item)return enter(item)}
+    catch(e){tell('درخواست ذخیره‌شده هنوز تکمیل نشده است. در فهرست اتاق‌ها دوباره تلاش کنید.')}
+  }
+  if(saved.last&&saved.rooms.some(r=>r.room===saved.last))return enter(saved.rooms.find(r=>r.room===saved.last))
   else lobby()
 }
 function lobby(){
   const m=view('اتاق‌های دائمی',exit)
   m.append(el('h2','مکالمه بی‌سیم گروهی'),el('p','برای برگشت به یک اتاق، نام آن را انتخاب کنید. میکروفون هنگام ورود خاموش است.','muted'))
   for(const item of saved.rooms)m.append(btn((item.title||'اتاق '+item.room.slice(0,8))+(item.code?' · سازنده':''),()=>enter(item),'wide'))
+  if(saved.pending){
+    m.append(el('p','یک درخواست عضویت یا ساخت اتاق ذخیره شده است. برای جلوگیری از ایجاد اتاق تکراری، ابتدا همان درخواست را تکمیل کنید.','card'),
+      btn('تلاش مجدد',async()=>{const item=await recoverEntry();if(item)await enter(item)},'primary wide'))
+    return
+  }
   m.append(btn('ایجاد اتاق',create,'primary wide'))
   const code=field('کد ورود ۱۶ رقمی و حرفی',16)
   code.dir='ltr';code.autocomplete='off'
@@ -45,14 +76,21 @@ function details(creator,chat,token,code){
   m.append(btn(creator?'ساخت و دریافت کد':'ارسال درخواست',async()=>{
     if(chat&&(!first.value.trim()||!last.value.trim()))return tell(messages.name_required)
     if(saved.rooms.length>=40)return tell('ظرفیت اتاق‌های ذخیره‌شده پر است.')
-    const info=await request(creator?'create':'join',token,{chat,code,...(chat?{first:first.value,last:last.value}:{})})
-    const item={room:info.room,token,code:info.code,title:title.value.trim()}
-    saved.rooms.push(item);saved.last=item.room;await persist();enter(item)
+    saved.pending={action:creator?'create':'join',token,body:{chat,code,...(chat?{first:first.value,last:last.value}:{})},title:title.value.trim()}
+    await persist()
+    try{const item=await recoverEntry();if(item)await enter(item)}
+    catch(e){
+      if(['unavailable','capacity','name_required','invalid_code','revoked'].includes(e.reason)){
+        delete saved.pending;await persist()
+      }
+      throw e
+    }
   },'primary wide'))
 }
-function enter(item){
+async function enter(item){
   if(active)active.stop()
-  saved.last=item.room;persist().catch(()=>tell('ذخیرهٔ عضویت ناموفق بود.'))
+  if(item.next)await recoverRotation(item)
+  saved.last=item.room;await persist()
   active=new Room(item)
   active.start()
 }
@@ -66,9 +104,9 @@ class Room{
       this.mic.className=mic?'primary':''
       this.audio.textContent='ارتباط صوتی با '+count+' نفر'+(relay===false?' · بدون سرور واسط':'')
     },()=>this.sync())
-    this.network=navigator.connection?.type
+    this.network=navigator.connection?.type||navigator.connection?.effectiveType
     this.networkChange=()=>{
-      const next=navigator.connection?.type
+      const next=navigator.connection?.type||navigator.connection?.effectiveType
       if(next&&next!==this.network){this.network=next;this.reconnect()}
     }
     this.reconnect=()=>{
@@ -112,8 +150,10 @@ class Room{
     if(this.busy){this.again=true;return}
     clearTimeout(this.timer);this.busy=true
     try{
-      const data=await this.call('sync',{session:this.session,cursor:this.voice.cursor,revision:this.state.revision})
+      const session=this.session
+      const data=await this.call('sync',{session,cursor:this.voice.cursor,revision:this.state.revision})
       if(this.closed)return
+      if(session!==this.session){this.again=true;return}
       this.lastOK=Date.now()
       if(data.state==='pending'){this.status.textContent=messages.pending;return}
       this.status.textContent='متصل · '+data.members.filter(m=>m.online).length+' نفر آنلاین'
@@ -164,6 +204,12 @@ class Room{
   people(){
     const s=this.state,p=this.panel;p.replaceChildren()
     if(s.owner)p.append(el('p','کد دعوت · '+this.item.code,'card'))
+    p.append(btn('نوسازی امن اعتبارنامه عضویت',async()=>{
+      if(!confirm('اعتبارنامهٔ محلی این عضویت نوسازی شود؟'))return
+      this.item.next=rand();await persist()
+      await recoverRotation(this.item)
+      this.reconnect()
+    },'small'))
     if(this.can('admit'))p.append(btn(s.blocked?'باز کردن عضویت':'بستن ورود اعضای جدید',()=>this.mutate('block',{value:!s.blocked})))
     for(const member of s.members){
       const target=member.id,me=target===s.me
