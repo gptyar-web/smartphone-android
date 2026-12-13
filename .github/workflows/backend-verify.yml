@@ -78,7 +78,7 @@ jobs:
           test "$API_URL" = "http://127.0.0.1:54321" || { echo "unexpected local API URL"; exit 1; }
           supabase functions serve --no-verify-jwt > /tmp/th-edge.log 2>&1 &
           server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then grep -Eo "database operation failed[[:space:]]+[0-9]{3}[[:space:]]+[A-Z0-9]{5}" /tmp/th-edge.log | tail -30 || true; fi; kill "$server" 2>/dev/null || true; exit "$rc"' EXIT
           python3 supabase/tests/edge_http_checks.py
           python3 supabase/tests/mfa_http_checks.py
           python3 supabase/tests/native_http.py
