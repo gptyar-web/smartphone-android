@@ -8,7 +8,7 @@ const browser=await chromium.launch()
 const origin='https://telefon.invalid'
 const fn='/functions/v1/th-groups'
 const errors=[]
-async function open(){
+async function open(interruptUpload=false){
   const p=await browser.newPage({viewport:{width:400,height:890}})
   p.setDefaultTimeout(23000)
   p.on('pageerror',e=>errors.push(e.message))
@@ -17,6 +17,10 @@ async function open(){
     const u=new URL(r.request().url())
     if(u.origin!==origin)return r.abort()
     if(u.pathname===fn){
+      if(interruptUpload&&r.request().headers()['x-th-action']==='upload'){
+        interruptUpload=false
+        return r.abort('connectionreset')
+      }
       if(r.request().postDataJSON && r.request().headers()['x-th-action']!=='upload' && r.request().postDataJSON().action==='ice'){
         return r.fulfill({json:{servers:[],relay:false}})
       }
@@ -49,7 +53,7 @@ const names=async(p,a)=>{
   await p.getByPlaceholder('نام خانوادگی').fill('آزمون')
 }
 try{
-  const owner=await open(), guest=await open()
+  const owner=await open(true), guest=await open()
   await click(owner,'ایجاد اتاق');await click(owner,'بله');await names(owner,'مالک')
   await click(owner,'ساخت و دریافت کد')
   const invite=await owner.locator('.card').filter({hasText:'کد دعوت'}).textContent()
@@ -80,7 +84,8 @@ try{
   await click(guest,'جست‌وجو در پیام‌ها')
   await guest.getByPlaceholder('جست‌وجوی متن').fill('دوم')
   await click(guest,'جست‌وجو')
-  await guest.waitForFunction(()=>document.querySelectorAll('article').length===1)
+  await guest.locator('article').nth(1).waitFor({state:'detached'})
+  await visible(guest,'پاسخ دوم')
   await click(owner,'اعضا');await click(owner,'پیام خصوصی')
   await owner.getByPlaceholder('متن پیام').fill('گفتگوی خصوصی');await click(owner,'ارسال')
   await visible(owner,'گفتگوی خصوصی')
@@ -94,16 +99,18 @@ try{
   await click(owner,'پایان نظرسنجی')
   await click(owner,'فایل‌ها')
   await owner.locator('input[type=file]').setInputFiles({name:'doc.txt',mimeType:'text/plain',buffer:Buffer.from('native room')})
-  await click(owner,'ارسال فایل');await visible(owner,'doc.txt')
+  await click(owner,'ارسال فایل')
+  await visible(owner,'انتقال متوقف شد.')
+  await click(owner,'تلاش مجدد');await visible(owner,'doc.txt')
   await click(guest,'فایل‌ها');await visible(guest,'doc.txt');await click(guest,'رد')
   assert.equal(await guest.evaluate(()=>window.savedFile),undefined)
   await click(guest,'دریافت مجدد')
-  await guest.waitForFunction(()=>!!window.savedFile)
+  await visible(guest,'۱۰۰٪ · انجام شد')
   assert.deepEqual(await guest.evaluate(()=>window.savedFile),['doc.txt','native room'])
   await click(owner,'سرعت');await click(owner,'شروع آزمایش')
   await owner.locator('p.card').filter({hasText:'Mbps'}).waitFor()
   await click(owner,'اعضا');await click(owner,'بستن دائمی اتاق')
   await visible(guest,'ایجاد اتاق')
   assert.deepEqual(errors,[])
-  console.log('PASS room UI: poll, vote, close, reject and redownload file, digest, measured bandwidth and creator closure')
+  console.log('PASS room UI: poll, vote, close, interrupted upload and retry, reject and redownload file, digest, measured bandwidth and creator closure')
 }finally{await browser.close()}
