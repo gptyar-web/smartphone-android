@@ -17,6 +17,7 @@ android {
     }
 
     sourceSets.main.assets.srcDir '../native'
+    sourceSets.androidTest.assets.srcDir '../tests/fixtures'
 
     buildFeatures {
         buildConfig true

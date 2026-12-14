@@ -105,4 +105,48 @@ public class AppGateLifecycleTest {
             prefs.edit().remove("biometric_lock").commit();
         }
     }
+
+    private static void evaluate(ActivityScenario<MainActivity> app,String script,String expected)throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> result=new java.util.concurrent.atomic.AtomicReference<>("");
+        for(int i=0;i<120;i++){
+            app.onActivity(a->((GroupView)get(a,"group")).web.evaluateJavascript(script,result::set));
+            if(expected==null)return;
+            Thread.sleep(200);
+            String current=result.get();
+            if(current!=null&&current.contains(expected))return;
+            if(current!=null&&current.contains("error "))fail(current);
+        }
+        fail("Missing "+expected+", last state "+result.get());
+    }
+    @Test public void actualRtpAllowsReturnThenEndingCallRequiresPin() throws Exception {
+        assertTrue(BuildConfig.TH_OFFLINE_TEST);
+        Context ctx=ApplicationProvider.getApplicationContext();
+        Context tests=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getContext();
+        String script;
+        try(java.util.Scanner stream=new java.util.Scanner(tests.getAssets().open("loopback.js"),"UTF-8")){
+            script=stream.useDelimiter("\\A").next();
+        }
+        DeviceVault vault=new DeviceVault(ctx);
+        vault.replace("pin","638105");
+        try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+            awaitState(app,false);
+            enterPin(app,"638105");
+            awaitState(app,true);
+            app.onActivity(a->call(a,"openGroup"));
+            evaluate(app,"document.body.innerText","ایجاد اتاق");
+            app.onActivity(a->assertFalse(((GroupView)get(a,"group")).live()));
+            evaluate(app,script,null);
+            evaluate(app,"window.loopResult","live");
+            app.onActivity(a->assertTrue(((GroupView)get(a,"group")).live()));
+            app.moveToState(Lifecycle.State.CREATED);
+            app.moveToState(Lifecycle.State.RESUMED);
+            awaitState(app,true);
+            evaluate(app,"window.endLoop()",null);
+            awaitState(app,false);
+            app.onActivity(a->{
+                assertFalse(((GroupView)get(a,"group")).live());
+                assertTrue(((AlertDialog)get(get(a,"gate"),"dialog")).isShowing());
+            });
+        }finally{vault.disable();}
+    }
 }

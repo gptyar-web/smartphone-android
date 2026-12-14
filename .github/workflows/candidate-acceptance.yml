@@ -1,0 +1,66 @@
+name: Verify the original 2.1.9 release binaries
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/candidate-acceptance.yml'
+      - 'tests/signed-upgrade.sh'
+      - 'tests/InstalledDesktopChecks.cs'
+      - 'tests/installed-windows.ps1'
+      - 'tests/fixtures/loopback.js'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: original-binaries-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  installed-windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49170562311
+          name: windows-installer-2b4b7824a2d71182ee66dbd864360918eb57b17e
+          path: candidate
+      - name: Exercise installed Windows release candidate
+        shell: pwsh
+        run: ./tests/installed-windows.ps1
+  signed-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49170562308
+          name: TelefonHooshmand-release-candidate
+          path: candidate
+      - name: Verify the signed candidate and current public APK
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          curl --retry 3 --fail --silent --show-error --output previous.apk https://efibfevyiepkwpnobaro.supabase.co/storage/v1/object/public/telefon-hooshmand-apks/releases/219/TelefonHooshmand-2.1.8.apk
+          echo 'd1e9458daa2dd501e6a9e314a4e2468a5cbe732ff622091ea8dde31653008062  previous.apk' | sha256sum --check
+          echo 'a4c811dd570d367a12f88ba9b259148e83347442281216bfe4674117db9c8c54  TelefonHooshmand-release.apk' | sha256sum --check
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          for apk in previous.apk TelefonHooshmand-release.apk; do
+            "$signer" verify --verbose --print-certs "$apk" > result.txt
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1' result.txt
+          done
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test release installation, upgrade and reboot on API 35
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash tests/signed-upgrade.sh
