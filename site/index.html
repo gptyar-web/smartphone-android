@@ -1141,18 +1141,10 @@
 
       busy("publishBtn",true,"در حال تطبیق فایل تأییدشده...");
       try {
-        const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-        const apkSha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2,"0")).join("");
-        const {data:artifact,error:artifactError}=await db.from("th_verified_release_artifacts")
-          .select("version_name,version_code,apk_sha256").eq("version_code",versionCode).eq("apk_sha256",apkSha256).maybeSingle();
-        if(artifactError)throw artifactError;
-        if(!artifact||artifact.version_name!==versionName)throw new Error("این فایل هنوز در مسیر امن CI تأیید نشده است. ابتدا حالت آماده‌سازی نسخه را اجرا کنید.");
-        busy("publishBtn",true,"در حال ثبت انتشار...");
-        const { data: releaseId, error: publishError } = await db.rpc("th_publish_verified_release",{
-          p_code:versionCode,p_hash:apkSha256,p_notes:notes,p_policy:policy,p_min:minSupported,p_channel:channel,p_rollout:rollout
-        });
-        if (publishError) throw publishError;
-        if (!releaseId) throw new Error("شناسه نسخه جدید از پایگاه داده دریافت نشد.");
+        const {publishAndroid}=await import("./apk-admin.js");
+        busy("publishBtn",true,"در حال تطبیق و ارسال نسخهٔ تأییدشده…");
+        await publishAndroid({db,url:SUPABASE_URL,key:SUPABASE_KEY,file,versionName,versionCode,
+          policy,minSupported,channel,rollout,notes});
         await db.from("th_app_release_drafts").delete().eq("version_code",versionCode);
 
         notice("publishMsg","نسخه " + versionName + " با موفقیت منتشر شد.","success");

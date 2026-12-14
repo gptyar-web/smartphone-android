@@ -14,11 +14,16 @@ insert into storage.objects(bucket_id,name) values
  ('telefon-hooshmand-apks','releases/992/test.apk');
 set local role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
-select public.th_register_verified_release_artifact('test-stable',991,'releases/991/test.apk',repeat('a',64),repeat('c',64),repeat('d',40));
-select public.th_register_verified_release_artifact('test-beta',992,'releases/992/test.apk',repeat('b',64),repeat('c',64),repeat('d',40));
+select public.th_register_verified_release_artifact('test-stable',991,'releases/991/test.apk',repeat('a',64),'826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1',repeat('d',40));
+select public.th_register_verified_release_artifact('test-beta',992,'releases/992/test.apk',repeat('b',64),'826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1',repeat('d',40));
 do $$ begin
   begin
-    perform public.th_register_verified_release_artifact('test-stable',991,'releases/991/test.apk',repeat('f',64),repeat('c',64),repeat('d',40));
+    perform public.th_register_verified_release_artifact('wrong-cert',993,'releases/993/test.apk',repeat('a',64),repeat('f',64),repeat('d',40));
+    raise exception 'FAIL wrong signing certificate accepted';
+  exception when raise_exception then if sqlerrm<>'invalid_artifact' then raise; end if;
+  end;
+  begin
+    perform public.th_register_verified_release_artifact('test-stable',991,'releases/991/test.apk',repeat('f',64),'826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1',repeat('d',40));
     raise exception 'FAIL conflicting artifact registered';
   exception when raise_exception then if sqlerrm<>'artifact_conflict' then raise; end if;
   end;

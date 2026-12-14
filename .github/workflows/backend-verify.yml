@@ -68,6 +68,20 @@ jobs:
             sleep 10
           done
           test -f "$RUNNER_TEMP/win-test/SHA256SUMS"
+      - name: Obtain the signed main candidate for the isolated panel test
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list --workflow build-apk.yml --branch main --status success --limit 1 --json databaseId,headSha)
+          id=$(jq -er '.[0].databaseId' <<<"$run")
+          sha=$(jq -er '.[0].headSha' <<<"$run")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "TH_APK_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "TH_APK_TEST_DIR=$RUNNER_TEMP/signed-test" >> "$GITHUB_ENV"
+          gh run download "$id" --name TelefonHooshmand-release-candidate --dir "$RUNNER_TEMP/signed-test"
+          (cd "$RUNNER_TEMP/signed-test" && sha256sum --check release.sha256)
       - name: Exercise local Edge Functions over HTTP
         run: |
           set -euo pipefail
@@ -85,6 +99,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             export TH_TEST_ARTIFACT="$RUNNER_TEMP/win-test"
             SERVICE_ROLE_KEY="$(supabase status -o env 2>/dev/null | sed -n 's/^SERVICE_ROLE_KEY="//p' | tr -d '"')" python3 supabase/tests/panel_upload.py
+            python3 -m http.server 8137 --bind 127.0.0.1 --directory site >/tmp/th-static.log 2>&1 &
+            static_server=$!
+            node tests/apk-upload.mjs
+            kill "$static_server"
             node tests/panel_upload.mjs
           fi
           node tests/room-ui.mjs
