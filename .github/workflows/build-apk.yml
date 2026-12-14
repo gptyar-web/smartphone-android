@@ -6,6 +6,9 @@ on:
     paths:
       - 'app/**'
       - 'assets/**'
+      - 'native/**'
+      - '*gradle*'
+      - 'gradle/**'
       - 'release/notes.fa.txt'
   workflow_dispatch:
     inputs:

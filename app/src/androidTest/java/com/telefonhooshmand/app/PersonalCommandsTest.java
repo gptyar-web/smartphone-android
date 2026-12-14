@@ -15,7 +15,14 @@ import org.junit.runner.RunWith;
 import java.lang.reflect.Method;
 import static org.junit.Assert.*;
 
-/** Exercises Android storage and screen rendering; does not launch a third-party app or picker. */
+import android.content.ContentValues;
+import android.provider.MediaStore;
+import android.net.Uri;
+import androidx.test.uiautomator.*;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** All external operations are restricted to the test APK and a disposable emulator file. */
 @RunWith(AndroidJUnit4.class)
 public class PersonalCommandsTest {
     private static Object invoke(MainActivity a, String name, Class<?>[] types, Object... args) {
@@ -85,5 +92,81 @@ public class PersonalCommandsTest {
         } finally {
             prefs.edit().remove("personal_commands_v1").remove("personal_remote_reserved_v1").commit();
         }
+    }
+
+    private void runEntry(MainActivity a,String code){
+        assertEquals(true,invoke(a,"executePersonalCommand",new Class<?>[]{String.class},code));
+    }
+    @Test public void actualOfflineApplicationLaunch() throws Exception {
+        assertTrue(BuildConfig.TH_OFFLINE_TEST);
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        UiDevice device=UiDevice.getInstance(inst);
+        String pkg=inst.getContext().getPackageName();
+        try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+            app.onActivity(a->{
+                assertFalse(a.getPackageName().equals(pkg));
+                assertEquals(true,invoke(a,"savePersonalCommand",new Class<?>[]{String.class,String.class,String.class,String.class,String.class},
+                    "553901",null,"app",pkg,"Offline test"));
+                runEntry(a,"553901");
+            });
+            assertTrue("No launcher activity",device.wait(Until.hasObject(By.text("Command launcher ready")),12000));
+            device.pressBack();
+            assertTrue(device.wait(Until.hasObject(By.pkg(inst.getTargetContext().getPackageName()).depth(0)),10000));
+            app.onActivity(a->invoke(a,"deletePersonalCommand",new Class<?>[]{String.class},"553901"));
+        }
+    }
+
+    @Test public void pickOpenAndRevokeLocalFile() throws Exception {
+        assertTrue(BuildConfig.TH_OFFLINE_TEST);
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        UiDevice device=UiDevice.getInstance(inst);
+        Context ctx=ApplicationProvider.getApplicationContext();
+        ContentValues metadata=new ContentValues();
+        String name="THOffline"+System.currentTimeMillis()+".txt";
+        metadata.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
+        metadata.put(MediaStore.MediaColumns.MIME_TYPE,"text/plain");
+        Uri row=ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,metadata);
+        assertNotNull(row);
+        try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+            try(java.io.OutputStream out=ctx.getContentResolver().openOutputStream(row)){
+                out.write("TH local read test".getBytes("UTF-8"));
+            }
+            app.onActivity(a->invoke(a,"choosePersonalFile",new Class<?>[]{String.class,String.class},"553902",null));
+            UiObject2 file=device.wait(Until.findObject(By.textContains("THOffline")),6000);
+            if(file==null){
+                UiObject2 drawer=device.wait(Until.findObject(By.descContains("Show roots")),3000);
+                if(drawer==null)drawer=device.wait(Until.findObject(By.clazz("android.widget.ImageButton")),3000);
+                if(drawer!=null)drawer.click();
+                UiObject2 downloads=device.wait(Until.findObject(By.text("Downloads")),4000);
+                if(downloads!=null)downloads.click();
+                file=device.wait(Until.findObject(By.textContains("THOffline")),5000);
+            }
+            assertNotNull("Fixture not found in Android document picker",file);
+            file.click();
+            AtomicBoolean saved=new AtomicBoolean();
+            for(int i=0;i<80&&!saved.get();i++){
+                Thread.sleep(150);
+                app.onActivity(a->saved.set(entries(a).has("553902")));
+            }
+            assertTrue("Document permission not persisted",saved.get());
+            app.recreate();
+            app.onActivity(a->runEntry(a,"553902"));
+            if(!device.wait(Until.hasObject(By.text("Document bytes verified")),3500)){
+                UiObject2 viewer=device.wait(Until.findObject(By.text("TH Document Check")),4000);
+                if(viewer!=null)viewer.click();
+                UiObject2 once=device.wait(Until.findObject(By.textContains("Just once")),2500);
+                if(once!=null)once.click();
+            }
+            assertTrue("Document not received",device.wait(Until.hasObject(By.text("Document bytes verified")),10000));
+            device.pressBack();
+            assertTrue(device.wait(Until.hasObject(By.pkg(ctx.getPackageName()).depth(0)),10000));
+            app.onActivity(a->{
+                Uri document=Uri.parse(entries(a).optJSONObject("553902").optString("target"));
+                a.getContentResolver().releasePersistableUriPermission(document,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runEntry(a,"553902");
+                invoke(a,"deletePersonalCommand",new Class<?>[]{String.class},"553902");
+            });
+            assertFalse(device.wait(Until.hasObject(By.text("Document bytes verified")),1000));
+        } finally {ctx.getContentResolver().delete(row,null,null);}
     }
 }

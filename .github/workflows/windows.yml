@@ -4,9 +4,17 @@ on:
   push:
     branches: [main]
     paths:
-      - 'desktop/**'
       - 'app/**'
       - 'assets/**'
+      - 'native/**'
+      - 'desktop/**'
+      - 'site/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'release/**'
+      - '.github/workflows/*.yml'
+      - '*gradle*'
+      - 'gradle/**'
   workflow_dispatch:
     inputs:
       register:

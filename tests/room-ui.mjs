@@ -8,6 +8,7 @@ const browser=await chromium.launch()
 const origin='https://telefon.invalid'
 const fn='/functions/v1/th-groups'
 const errors=[]
+const offline=new WeakSet()
 async function open(interruptUpload=false){
   const p=await browser.newPage({viewport:{width:400,height:890}})
   p.setDefaultTimeout(23000)
@@ -17,6 +18,7 @@ async function open(interruptUpload=false){
     const u=new URL(r.request().url())
     if(u.origin!==origin)return r.abort()
     if(u.pathname===fn){
+      if(offline.has(p))return r.abort('internetdisconnected')
       if(interruptUpload&&r.request().headers()['x-th-action']==='upload'){
         interruptUpload=false
         return r.abort('connectionreset')
@@ -109,6 +111,14 @@ try{
   assert.deepEqual(await guest.evaluate(()=>window.savedFile),['doc.txt','native room'])
   await click(owner,'سرعت');await click(owner,'شروع آزمایش')
   await owner.locator('p.card').filter({hasText:'Mbps'}).waitFor()
+  offline.add(guest)
+  await guest.context().setOffline(true)
+  await visible(guest,'اتصال قطع است. تلاش مجدد خودکار…')
+  offline.delete(guest)
+  await guest.context().setOffline(false)
+  await guest.locator('main > small').filter({hasText:'متصل ·'}).waitFor()
+  await visible(guest,'doc.txt')
+  console.log('PASS room UI: network interruption, automatic recovery and persistent membership')
   await click(owner,'اعضا');await click(owner,'بستن دائمی اتاق')
   await visible(guest,'ایجاد اتاق')
   assert.deepEqual(errors,[])
