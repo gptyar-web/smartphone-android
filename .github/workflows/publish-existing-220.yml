@@ -116,11 +116,18 @@ jobs:
 
           def verify_signer(binary):
               root = pathlib.Path(os.environ["ANDROID_HOME"])/"build-tools"
-              tools = sorted(path for path in root.glob("*/apksigner") if re.fullmatch(r"[0-9.]+",path.parent.name))
+              signer=root/"35.0.0"/"apksigner"
+              if not signer.is_file():
+                  subprocess.run([os.environ["ANDROID_HOME"]+"/cmdline-tools/latest/bin/sdkmanager","build-tools;35.0.0"],check=True,stdout=subprocess.DEVNULL)
+              if not signer.is_file():
+                  raise RuntimeError("sdk")
               with tempfile.TemporaryDirectory() as work:
                   apk = pathlib.Path(work)/"signed.apk"
                   apk.write_bytes(binary)
-                  report = subprocess.check_output([str(tools[-1]),"verify","--verbose","--print-certs",str(apk)],text=True)
+                  report = subprocess.check_output([str(signer),"verify","--verbose","--print-certs",str(apk)],text=True)
+                  for line in report.splitlines():
+                      if line.startswith(("Verified using v2 scheme","Signer #1 certificate SHA-256 digest","Number of signers:")):
+                          print("Release 220: "+line[:120],flush=True)
                   if "Signer #1 certificate SHA-256 digest: "+cert not in report or "Number of signers: 1" not in report or "Verified using v2 scheme (APK Signature Scheme v2): true" not in report:
                       raise RuntimeError("signer")
               print("Release 220: Android signer verified; Windows NotSigned",flush=True)
