@@ -7,10 +7,16 @@ on:
       - 'fix/**'
     paths:
       - 'app/**'
+      - 'assets/**'
       - 'native/**'
       - 'desktop/**'
       - 'site/**'
+      - 'supabase/**'
       - 'tests/**'
+      - 'release/**'
+      - '.github/workflows/*.yml'
+      - '*gradle*'
+      - 'gradle/**'
   workflow_dispatch:
 permissions:
   contents: read

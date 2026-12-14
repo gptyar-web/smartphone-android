@@ -6,7 +6,17 @@ on:
       - main
       - 'fix/**'
     paths:
+      - 'app/**'
+      - 'assets/**'
+      - 'native/**'
+      - 'desktop/**'
+      - 'site/**'
       - 'supabase/**'
+      - 'tests/**'
+      - 'release/**'
+      - '.github/workflows/*.yml'
+      - '*gradle*'
+      - 'gradle/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -68,6 +78,26 @@ jobs:
             sleep 10
           done
           test -f "$RUNNER_TEMP/win-test/SHA256SUMS"
+      - name: Obtain the signed main candidate for the isolated panel test
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list --workflow build-apk.yml --branch main --status success --limit 1 --json databaseId,headSha)
+          id=$(jq -er '.[0].databaseId' <<<"$run")
+          sha=$(jq -er '.[0].headSha' <<<"$run")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "TH_APK_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "TH_APK_TEST_DIR=$RUNNER_TEMP/signed-test" >> "$GITHUB_ENV"
+          gh run download "$id" --name TelefonHooshmand-release-candidate --dir "$RUNNER_TEMP/signed-test"
+          (cd "$RUNNER_TEMP/signed-test" && sha256sum --check release.sha256)
+      - name: Install a loopback-only TURN testing dependency
+        run: |
+          set -euo pipefail
+          sudo systemctl mask coturn.service
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends coturn
       - name: Exercise local Edge Functions over HTTP
         run: |
           set -euo pipefail
@@ -75,9 +105,10 @@ jobs:
           source <(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')
           set +a
           test "$API_URL" = "http://127.0.0.1:54321" || { echo "unexpected local API URL"; exit 1; }
-          supabase functions serve --no-verify-jwt > /tmp/th-edge.log 2>&1 &
+          source tests/local-turn.sh
+          supabase functions serve --env-file "$local_env" --no-verify-jwt > /tmp/th-edge.log 2>&1 &
           server=$!
-          trap 'rc=$?; if [ "$rc" -ne 0 ]; then grep -Eo "database operation failed[[:space:]]+[0-9]{3}[[:space:]]+[A-Z0-9]{5}" /tmp/th-edge.log | tail -30 || true; fi; kill "$server" 2>/dev/null || true; exit "$rc"' EXIT
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then grep -Eo "database operation failed[[:space:]]+[0-9]{3}[[:space:]]+[A-Z0-9]{5}" /tmp/th-edge.log | tail -30 || true; fi; kill "$server" "$relay_pid" 2>/dev/null || true; exit "$rc"' EXIT
           python3 supabase/tests/edge_http_checks.py
           python3 supabase/tests/mfa_http_checks.py
           python3 supabase/tests/native_http.py
@@ -85,6 +116,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             export TH_TEST_ARTIFACT="$RUNNER_TEMP/win-test"
             SERVICE_ROLE_KEY="$(supabase status -o env 2>/dev/null | sed -n 's/^SERVICE_ROLE_KEY="//p' | tr -d '"')" python3 supabase/tests/panel_upload.py
+            python3 -m http.server 8137 --bind 127.0.0.1 --directory site >/tmp/th-static.log 2>&1 &
+            static_server=$!
+            node tests/apk-upload.mjs
+            kill "$static_server"
             node tests/panel_upload.mjs
           fi
           node tests/room-ui.mjs

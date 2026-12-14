@@ -25,7 +25,9 @@ begin
   if coalesce(auth.jwt()->>'role','')<>'service_role' then raise exception 'not_authorized'; end if;
   if p_version_code is null or p_version_name is null or p_path is null
     or p_path !~ ('^releases/'||p_version_code||'/[A-Za-z0-9._-]+[.]apk$')
-    or not exists(select 1 from storage.objects where bucket_id='telefon-hooshmand-apks' and name=p_path)
+    -- The signed bytes stay in the CI artifact until explicit publication.
+    -- The publishing transaction below still requires the matching storage object.
+    or p_cert is distinct from '826f166a4963e424352ad12624bb333095f6a12d940007796f25db9d79f592d1'
   then raise exception 'invalid_artifact'; end if;
   insert into public.th_verified_release_artifacts(version_code,version_name,apk_object_path,apk_sha256,cert_sha256,source_commit)
   values(p_version_code,p_version_name,p_path,p_hash,p_cert,p_commit)
