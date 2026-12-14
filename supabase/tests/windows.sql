@@ -19,6 +19,7 @@ begin
  if has_table_privilege('anon','public.th_windows_builds','select') or has_table_privilege('authenticated','public.th_windows_builds','update')
  or has_function_privilege('authenticated','public.th_windows_mutate_v1(text,uuid,jsonb)','execute') then raise exception 'grant';end if;
  perform public.th_windows_mutate_v1('register',null,meta);
+ if not exists(select from public.th_windows_builds where version_code=1 and signature='NotSigned') then raise exception 'unsigned build registration';end if;
  if (select is_published from public.th_windows_builds where version_code=1) then raise exception 'public draft';end if;
  perform public.th_windows_mutate_v1('draft',admin_id,meta);
  begin
