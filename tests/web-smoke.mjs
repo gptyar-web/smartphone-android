@@ -69,6 +69,9 @@ try{
  console.log('PASS browser: stable download metadata, checksum, escaped notes');
  await page.locator('#winDownload').waitFor()
  assert.equal(await page.locator('#winNotes img').count(),0)
+ assert.ok(await page.locator('#winSignatureWarning').isVisible(),'unsigned Windows build must show a SmartScreen warning')
+ assert.match(await page.locator('#winSignatureWarning').textContent(),/SmartScreen/)
+ assert.ok((await page.locator('#winMeta').textContent()).includes('فاقد امضای دیجیتال'))
  const w=page.waitForEvent('download',{timeout:10000})
  await page.goto(base+'/api/download/?direct=1&platform=windows')
  const file=await w

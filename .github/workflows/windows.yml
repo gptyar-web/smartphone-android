@@ -101,9 +101,14 @@ jobs:
           file=TelefonHooshmand-2.1.9-x64.exe
           sha=$(sha256sum "$file" | cut -d' ' -f1)
           sig=$(awk '{print $2}' signature.txt | tr -d '\r')
+          # Authenticode is preferred; unsigned installers remain eligible and are clearly disclosed.
           [[ "$sig" = Valid || "$sig" = NotSigned ]]
-          meta=$(jq -nc --arg sha "$sha" --arg sig "$sig" --arg pub "$PUBLISH" \
-            '{sha256:$sha,signature:$sig,version_code:220,version_name:"2.1.9",os:"Windows 10 2004+ / 11",arch:"x64",release_notes:"نسخه مستقل ویندوز، نیازمند WebView2 و ‎.NET Framework 4.8",publish:($pub=="true")}' | base64 -w0)
+          notes="نسخه مستقل ویندوز، نیازمند WebView2 و ‎.NET Framework 4.8"
+          if [[ "$sig" = NotSigned ]]; then
+            notes+="؛ فاقد امضای دیجیتال Authenticode است و Windows SmartScreen ممکن است هشدار نمایش دهد."
+          fi
+          meta=$(jq -nc --arg sha "$sha" --arg sig "$sig" --arg notes "$notes" --arg pub "$PUBLISH" \
+            '{sha256:$sha,signature:$sig,version_code:220,version_name:"2.1.9",os:"Windows 10 2004+ / 11",arch:"x64",release_notes:$notes,publish:($pub=="true")}' | base64 -w0)
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=th-windows-register" | jq -er .value)
           curl -fsS https://efibfevyiepkwpnobaro.supabase.co/functions/v1/th-windows \
             -H "Authorization: Bearer $token" -H "x-th-action: register" -H "x-th-metadata: $meta" \
